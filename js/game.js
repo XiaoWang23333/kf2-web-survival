@@ -28,7 +28,7 @@ const S={
   zeds:[], zedRoots:[], hitMeshes:[], projectiles:[], grenades:[],
   allies:[], tracers:[], pTracers:[], squadYaw:0, squadKills:0, squadCache:'',
   reviveT:0, reviveTarget:null,
-  dosh:120, kills:0, headshots:0, totalDosh:0,
+  dosh:120, kills:0, headshots:0, totalDosh:0, pointBlankHits:0,
   ztCharge:0, ztActive:0, ztCooldown:0,
   /* zed-time squad abilities: scan marks, bulwark shield, periodic triage */
   ztAb:{active:false,shield:0,ripple:0,healT:0,rings:[],marks:new Map(),dome:null},
@@ -118,6 +118,23 @@ window.KF.debugRefill=()=>{S.wpn.forEach(w=>{w.ammo=w.mag;w.reserve=w.maxReserve
   S.reloading=false;S.nextFire=0;return true;};
 window.KF.debugKillZed=(e)=>{killZed(e,false,e.pos.clone().setY(1));return true;};
 window.KF.debugStepZeds=(n)=>{for(let i=0;i<(n||1);i++)updateZeds(.05,.05);return S.zeds.length;};
+window.KF.debugContact=()=>{
+  const ds=S.zeds.filter(z=>!z.dead).map(z=>({type:z.type,
+    d:+Math.hypot(z.pos.x-player.pos.x,z.pos.z-player.pos.z).toFixed(3),
+    gap:+zedGap(z).toFixed(3),hp:+z.hp.toFixed(1)}));
+  ds.sort((a,b)=>a.d-b.d);
+  return {nearest:ds[0]||null,overlaps:ds.filter(o=>o.d<1.0).length,
+    insideGap:ds.filter(o=>o.d<o.gap-.02).length,
+    pointBlankHits:S.pointBlankHits,zeds:ds.length};
+};
+window.KF.debugPlaceZed=(e,x,z)=>{e.pos.set(x,0,z);e.root.position.copy(e.pos);
+  camera.updateMatrixWorld(true);return [x,z];};
+window.KF.debugPointBlank=()=>{const p=pointBlankZed();
+  return p?{type:p.z.type,d:+camera.position.distanceTo(p.point).toFixed(3)}:null;};
+window.KF.debugDisableHits=()=>{S.hitMeshes.length=0;return 0;};
+window.KF.debugClearProjectiles=()=>{
+  S.projectiles.slice().forEach(p=>scene.remove(p.mesh));S.projectiles=[];return 0;
+};
 window.KF.debugZedAttack=(e)=>{zedAttack(e);return S.projectiles.map(p=>p.kind);};
 window.KF.debugWave=(n)=>waveComposition(n);
 window.KF.debugMul=(key,head)=>zedMul({def:KF.ZTYPES[key]},head);
@@ -427,6 +444,55 @@ function rebuildHits(){
   for(const z of S.zeds)if(!z.dead)for(const m of z.vis.hits)S.hitMeshes.push(m);
 }
 
+/* A zed that reaches the camera has its hit boxes wrapped around the ray
+   origin. Front-face culling then makes the hitscan leave without any
+   intersection, while the zed's own distance check still hurts the player.
+   Two guards fix this as a pair:
+     - separateFromPlayer() keeps a hard minimum horizontal gap every frame
+     - pointBlankZed() gives hitscan a short forward cone as a fallback    */
+function zedGap(e){return U.clamp(1.02+e.vis.radius*.55,1.25,1.75);}
+function separateFromPlayer(e){
+  const dx=e.pos.x-player.pos.x,dz=e.pos.z-player.pos.z;
+  let d=Math.hypot(dx,dz);
+  const gap=zedGap(e);
+  if(d>=gap)return;
+  if(d<.001){
+    /* exactly on top of the player: pick a stable side from its facing */
+    const a=e.root.rotation.y;
+    e.pos.x=player.pos.x+Math.sin(a)*gap;
+    e.pos.z=player.pos.z+Math.cos(a)*gap;
+  }else{
+    const k=gap/d;
+    e.pos.x=player.pos.x+dx*k;
+    e.pos.z=player.pos.z+dz*k;
+  }
+  W.resolveCircle(e.pos,e.vis.radius*.72);
+  /* a wall may push it back inside the gap; clamp to the FULL gap once more.
+     The camera staying clear outranks strict wall collision here — a zed
+     overlapping the player can hurt them while being unshootable. */
+  const nx=e.pos.x-player.pos.x,nz=e.pos.z-player.pos.z,nd=Math.hypot(nx,nz);
+  if(nd<gap&&nd>.001){
+    e.pos.x=player.pos.x+nx/nd*gap;
+    e.pos.z=player.pos.z+nz/nd*gap;
+  }
+  e.root.position.copy(e.pos);
+}
+const _pbDir=new T.Vector3(),_pbTo=new T.Vector3(),_pbP=new T.Vector3();
+function pointBlankZed(){
+  camera.getWorldDirection(_pbDir);
+  let best=null,bestDot=.30;
+  for(const z of S.zeds){
+    if(z.dead)continue;
+    _pbP.set(z.pos.x,1.15,z.pos.z);
+    _pbTo.copy(_pbP).sub(camera.position);
+    const d=_pbTo.length();
+    if(d<.04||d>2.8)continue;
+    const dot=_pbTo.dot(_pbDir)/d;
+    if(dot>bestDot){bestDot=dot;best={z:z,point:_pbP.clone()};}
+  }
+  return best;
+}
+
 /* ============================== WEAPONS ============================== */
 function switchWeapon(i){
   if(i<0||i>=S.wpn.length||i===S.cur||S.mode!=='playing')return;
@@ -526,6 +592,15 @@ function fire(){
     for(const h of hits){
       if(h.distance>w.range)break;
       target=h.object;point=h.point;break;
+    }
+    /* point-blank fallback: the camera is inside the zed's hit boxes, so
+       front-face culling produced no ray hit at all */
+    if(!target){
+      const pb=pointBlankZed();
+      if(pb){
+        const body=pb.z.vis.hits.find(h=>h.userData.part!=='head')||pb.z.vis.hits[0];
+        if(body){target=body;point=pb.point;S.pointBlankHits++;}
+      }
     }
     /* a visible round leaves the view-model muzzle and ends at the impact */
     if(i<3){
@@ -735,11 +810,14 @@ function hurtPlayer(amount,from){
   S.dirT=1;
   if(player.hp<=0){player.hp=0;endGame(false);}
 }
+/* melee reach is a horizontal distance: player.pos.y is eye height, so a
+   3D distance would silently add 1.7 m to every zed's reach */
+function zedMeleeRange(e){return Math.hypot(e.pos.x-player.pos.x,e.pos.z-player.pos.z);}
 function zedAttack(e,victim){
   e.attackCd=e.def.cd*U.rand(.85,1.2);e.attackT=.42;
   if(e.def.scream){
     KF.fx.burst(player.pos.clone().setY(1.4),12,0xd05a9a,2,.14,.9,1);
-    if(e.pos.distanceTo(player.pos)<e.def.range)hurtPlayer(e.dmg,e.pos);
+    if(zedMeleeRange(e)<e.def.range)hurtPlayer(e.dmg,e.pos);
     S.shake+=.2;A.monster(2.1);return;
   }
   if(e.def.ranged){
@@ -759,7 +837,7 @@ function zedAttack(e,victim){
     hurtAlly(victim,e.dmg*(e.rage?1.55:1),e.pos);
     return;
   }
-  if(e.pos.distanceTo(player.pos)<e.def.range+.35){
+  if(zedMeleeRange(e)<e.def.range+.35){
     const mult=e.rage?1.55:1;
     hurtPlayer(e.dmg*mult,e.pos);
   }
@@ -851,6 +929,10 @@ function updateZeds(dt,rt){
     }else{
       e.root.position.copy(e.pos);
     }
+    /* hard separation LAST: attack-cooldown pushing, dodge strafing, neighbour
+       separation and the player's own movement can all shove a zed into the
+       camera within a single frame */
+    separateFromPlayer(e);
     KF.animateZed(e,dt,S.gameT);
   }
   /* boss bar */

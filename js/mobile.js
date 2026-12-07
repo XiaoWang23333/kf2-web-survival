@@ -9,10 +9,10 @@ var mc=$('mc'),look=$('mcLook'),stick=$('mcStick'),knob=$('mcStickKnob'),fireBtn
 var rotateHint=$('mcRotate'),rotateClose=$('mcRotateClose'),rotateReopen=$('mcRotateReopen');
 if(!mc||!look||!stick||!knob||!fireBtn)return;
 
-var STICK_R=48,LOOK_GAIN=1.15;
+var STICK_R=48,LOOK_GAIN=1.15,FIRE_AIM_GAIN=.95;
 var st={mx:0,my:0,fire:false,ads:false,sprint:false};
 var stickId=null,stickX=0,stickY=0;
-var lookId=null,lookX=0,lookY=0;
+var aims=new Map();               // pointerId -> {x,y,gain}; several fingers at once
 var holdBtns=new Map();           // data-k -> {down:bool}
 
 /* #app is translated then rotated 90deg in portrait. A physical delta (dX,dY)
@@ -56,24 +56,37 @@ stick.addEventListener('pointerup',endStick);
 stick.addEventListener('pointercancel',endStick);
 stick.addEventListener('lostpointercapture',endStick);
 
-/* ---------------- look / aim drag ---------------- */
-look.addEventListener('pointerdown',function(e){
+/* ---------------- right-hand aim: PUBG-style multi-touch ----------------
+   Any drag on the right half aims, INCLUDING a drag that begins on FIRE, so
+   one finger can hold fire and steer the view at the same time (recoil /
+   tracking). Every aim pointer is tracked independently, so left stick +
+   right aim + fire (or a second firing finger) all work simultaneously.
+   Listening on #mc in the CAPTURE phase means buttons keep their own tap
+   handlers without ever swallowing the aim drag. */
+function aimStart(e){
   if(!playing())return;
+  var t=e.target;
+  if(t===stick||stick.contains(t))return;             /* left thumb owns the stick */
+  if(t&&t.closest&&t.closest('.mb'))return;           /* action buttons are taps */
+  if(t!==look&&t!==fireBtn)return;                    /* right-hand surface only */
   e.preventDefault();
-  lookId=e.pointerId;lookX=e.clientX;lookY=e.clientY;
-  try{look.setPointerCapture(e.pointerId);}catch(_){}
-});
-look.addEventListener('pointermove',function(e){
-  if(e.pointerId!==lookId)return;
+  aims.set(e.pointerId,{x:e.clientX,y:e.clientY,
+    gain:t===fireBtn?FIRE_AIM_GAIN:LOOK_GAIN});
+  try{t.setPointerCapture(e.pointerId);}catch(_){}
+}
+function aimMove(e){
+  var a=aims.get(e.pointerId);if(!a)return;
   e.preventDefault();
-  var l=toLogical(e.clientX-lookX,e.clientY-lookY);
-  lookX=e.clientX;lookY=e.clientY;
-  if(l.x||l.y)M.look(l.x*LOOK_GAIN,l.y*LOOK_GAIN);
+  var l=toLogical(e.clientX-a.x,e.clientY-a.y);
+  a.x=e.clientX;a.y=e.clientY;
+  if(l.x||l.y)M.look(l.x*a.gain,l.y*a.gain);
+}
+function aimEnd(e){aims.delete(e.pointerId);}
+mc.addEventListener('pointerdown',aimStart,true);
+mc.addEventListener('pointermove',aimMove,true);
+['pointerup','pointercancel','lostpointercapture'].forEach(function(t){
+  mc.addEventListener(t,aimEnd,true);
 });
-function endLook(e){if(e.pointerId===lookId)lookId=null;}
-look.addEventListener('pointerup',endLook);
-look.addEventListener('pointercancel',endLook);
-look.addEventListener('lostpointercapture',endLook);
 
 /* ---------------- fire button ---------------- */
 function setFire(on){
@@ -164,7 +177,7 @@ mc.addEventListener('contextmenu',function(e){e.preventDefault();});
 /* ---------------- state hygiene ---------------- */
 function resetAll(){
   st.mx=0;st.my=0;st.fire=false;st.ads=false;st.sprint=false;
-  stickId=null;lookId=null;knob.style.transform='';
+  stickId=null;aims.clear();knob.style.transform='';
   fireBtn.classList.remove('on');
   Array.prototype.forEach.call(document.querySelectorAll('#mc .mb.on'),function(b){
     b.classList.remove('on');
@@ -191,7 +204,8 @@ window.KF.mobileDebug=function(){
   return {state:Object.assign({},st),portrait:KV.isPortrait(),forced:KV.forced,
     rotated:document.documentElement.classList.contains('force-landscape'),
     mcHidden:mc.classList.contains('hidden'),
-    stickId:stickId,lookId:lookId,
+    stickId:stickId,lookId:aims.size?Array.from(aims.keys())[0]:null,
+    aimPointers:aims.size,
     stickTransform:knob.style.transform,
     gateVisible:getComputedStyle(rotateHint).display!=='none',
     gateDismissed:document.documentElement.classList.contains('portrait-dismissed'),
