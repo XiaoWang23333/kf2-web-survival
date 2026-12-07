@@ -3,6 +3,14 @@
 'use strict';
 const KF=window.KF,U=KF.util,T=THREE,W=KF.world,P=KF.post,A=KF.audio;
 const $=U.el;
+/* Logical viewport size. In portrait touch mode KF_VIEW swaps width/height
+   because #app is CSS-rotated into a landscape frame. */
+function VW(){return window.KF_VIEW?KF_VIEW.w():window.innerWidth;}
+function VH(){return window.KF_VIEW?KF_VIEW.h():window.innerHeight;}
+const TOUCH=!!(window.KF_VIEW&&KF_VIEW.touch);
+/* ?mobile=1 is a desktop preview of the phone layout, so keep the mouse alive;
+   real touch devices are driven exclusively by js/mobile.js. */
+const TOUCH_REAL=TOUCH&&!(window.KF_VIEW&&KF_VIEW.forced);
 
 /* global error surface */
 window.addEventListener('error',ev=>{
@@ -31,6 +39,8 @@ const S={
   dmgMul:1, speedMul:1, medCdMul:1,
   grenadesLeft:3, medCd:0, flashOn:false,
   keys:{}, mouse:{down:false,right:false}, freeX:0, freeY:0,
+  /* touch input channel: analog move + hold flags, merged with keyboard */
+  touch:{mx:0,my:0,fire:false,ads:false,sprint:false},
   pointerX:0, pointerY:0, hadLock:false, lockFailed:false,
   hitStop:0, dirT:0, dirSide:'',
   nextFire:0, reloadEnd:0, reloading:false,
@@ -62,14 +72,14 @@ try{
   document.body.innerHTML='<div style="padding:40px;color:#fff;font:14px monospace">WebGL 不可用：'+e.message+'</div>';return;
 }
 renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.6));
-renderer.setSize(window.innerWidth,window.innerHeight);
+renderer.setSize(VW(),VH());
 renderer.shadowMap.enabled=true; renderer.shadowMap.type=T.PCFSoftShadowMap;
 renderer.toneMapping=T.NoToneMapping;
 renderer.outputEncoding=T.LinearEncoding;
 renderer.autoClear=true;
 
 const scene=new T.Scene();
-const camera=new T.PerspectiveCamera(76,window.innerWidth/window.innerHeight,.04,320);
+const camera=new T.PerspectiveCamera(76,VW()/VH(),.04,320);
 camera.rotation.order='YXZ'; scene.add(camera);
 W.build(scene);
 KF.fx.init(scene);
@@ -230,7 +240,7 @@ const D={
   traderItems:$('traderItems'),traderDosh:$('traderDosh'),traderTimer:$('traderTimer'),
   endTitle:$('endTitle'),endStats:$('endStats'),btnPopout:$('btnPopout'),dmgDirs:$('dmgDirs'),
   squad:$('squadBox'),squadHint:$('squadHint'),
-  waveClear:$('waveClear'),wcSec:$('wcSec'),ztAbilities:$('ztAbilities')
+  waveClear:$('waveClear'),wcSec:$('wcSec'),ztAbilities:$('ztAbilities'),mc:$('mc')
 };
 function show(el,on){ el.classList.toggle('hidden',!on); }
 
@@ -241,8 +251,12 @@ function clearInput(){
   S.mouse.down=false;S.mouse.right=false;S.mouse.pressed=false;
   S.keys={};S.lastMX=undefined;S.lastMY=undefined;
   S.pointerX=0;S.pointerY=0;S.freeX=0;S.freeY=0;
+  S.touch.mx=0;S.touch.my=0;S.touch.fire=false;S.touch.ads=false;S.touch.sprint=false;
   if(D.squadHint)D.squadHint.style.opacity=0;
 }
+/* unified action + aim state so keyboard, mouse and touch share one path */
+function firing(){return S.mouse.down||S.touch.fire;}
+function adsing(){return S.mouse.right||S.touch.ads;}
 function applyLook(dx,dy){
   const s=SENS*(S.ads?.62:1);
   player.yaw-=dx*s;
@@ -251,7 +265,9 @@ function applyLook(dx,dy){
   S.swayY=U.clamp(S.swayY+dy*.00045,-.04,.04);
 }
 document.addEventListener('mousemove',e=>{
-  if(S.mode!=='playing')return;
+  /* real touch devices are driven by js/mobile.js; ignore synthesized mouse
+     events so a tap cannot produce a fake look delta or pointer-lock call */
+  if(S.mode!=='playing'||TOUCH_REAL)return;
   const dx=e.movementX||0,dy=e.movementY||0;
   if(document.pointerLockElement===canvas){applyLook(dx,dy);return;}
   /* pointer lock unavailable: turn ONLY on genuine mouse motion; no idle drift.
@@ -274,7 +290,7 @@ canvas.addEventListener('mouseleave',()=>{
 window.addEventListener('blur',clearInput);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInput();});
 canvas.addEventListener('mousedown',e=>{
-  if(S.mode!=='playing')return;
+  if(S.mode!=='playing'||TOUCH_REAL)return;
   if(document.pointerLockElement!==canvas)lock();
   if(e.button===0){S.mouse.down=true;S.mouse.pressed=true;}
   if(e.button===2)S.mouse.right=true;
@@ -325,18 +341,61 @@ document.addEventListener('pointerlockchange',()=>{
   else if(S.mode==='playing'&&S.hadLock)pauseGame();
 });
 document.addEventListener('pointerlockerror',()=>{S.lockFailed=true;});
-window.addEventListener('resize',()=>{
-  camera.aspect=window.innerWidth/window.innerHeight;camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth,window.innerHeight);
+function resizeView(){
+  camera.aspect=VW()/VH();camera.updateProjectionMatrix();
+  renderer.setSize(VW(),VH());
   if(P.resize)P.resize();
-});
+}
+window.addEventListener('resize',resizeView);
 function key(k){return !!S.keys[k];}
 function lock(){
+  if(TOUCH_REAL)return;
   try{
     const p=canvas.requestPointerLock();
     if(p&&typeof p.catch==='function')p.catch(()=>{S.lockFailed=true;});
   }catch(e){S.lockFailed=true;}
 }
+
+/* ======================= TOUCH BRIDGE (js/mobile.js) =======================
+   All phone input funnels through here so keyboard/mouse and touch share the
+   exact same combat code paths (fire, reload, Zed-Time, revive, weapons). */
+window.KF.mobile={
+  enabled:TOUCH,
+  mode:()=>S.mode,
+  resize:resizeView,
+  look:(dx,dy)=>{if(S.mode==='playing')applyLook(dx,dy);},
+  setMove:(x,y)=>{S.touch.mx=U.clamp(x,-1,1);S.touch.my=U.clamp(y,-1,1);},
+  setFire:(on)=>{S.touch.fire=!!on;if(on)S.mouse.pressed=true;},
+  setAds:(on)=>{S.touch.ads=!!on;},
+  setSprint:(on)=>{S.touch.sprint=!!on;},
+  /* one-shot resync used by mobile.js every frame (also survives clearInput) */
+  hold:(o)=>{
+    S.touch.mx=o.mx||0;S.touch.my=o.my||0;
+    S.touch.fire=!!o.fire;S.touch.ads=!!o.ads;S.touch.sprint=!!o.sprint;
+  },
+  key:(code,down)=>document.dispatchEvent(
+    new KeyboardEvent(down?'keydown':'keyup',{code,bubbles:true})),
+  cycleWeapon:(dir)=>{
+    const slots=S.wpn.map((w,i)=>w.unlocked?i:-1).filter(i=>i>=0);
+    if(slots.length<2)return S.cur;
+    let at=slots.indexOf(S.cur);if(at<0)at=0;
+    const next=slots[(at+dir+slots.length*4)%slots.length];
+    switchWeapon(next);return S.cur;
+  },
+  state:()=>{
+    const rs=renderer.getSize(new T.Vector2());
+    return {mode:S.mode,touch:TOUCH,real:TOUCH_REAL,
+      portrait:!!(window.KF_VIEW&&KF_VIEW.isPortrait()),
+      rotated:document.documentElement.classList.contains('force-landscape'),
+      w:VW(),h:VH(),renderer:[rs.x,rs.y],aspect:+camera.aspect.toFixed(4),
+      move:[+S.touch.mx.toFixed(3),+S.touch.my.toFixed(3)],
+      fire:S.touch.fire,ads:S.touch.ads,sprint:S.touch.sprint,
+      yaw:+player.yaw.toFixed(4),pitch:+player.pitch.toFixed(4),
+      ammo:curW().ammo,wpn:curW().id,
+      mcVisible:!!(D.mc&&!D.mc.classList.contains('hidden'))};
+  }
+};
+window.KF.debugMobile=()=>window.KF.mobile.state();
 
 /* ============================== HELPERS ============================== */
 function curW(){return S.wpn[S.cur];}
@@ -453,7 +512,7 @@ function fire(){
   const muzzleWorld=new T.Vector3(.85,-.50,-1.1);
   camera.localToWorld(muzzleWorld);
   for(const z of S.zeds)if(!z.dead)z.root.updateMatrixWorld(true);
-  const isAds=S.ads||S.mouse.right;
+  const isAds=S.ads||adsing();
   const spread=w.spread*(isAds?.42:1)*(1+Math.min(S.recoil*2.2,.9));
   const dmgScale=S.dmgMul*(S.ztActive>0?1.35:1);
   const tracerLen=Math.min(w.range,34);
@@ -1444,10 +1503,10 @@ let hudTick=0;
 function hudFrame(dt){
   hudTick+=dt;if(hudTick<.07)return;hudTick=0;
   updateHUD();
-  const sp=S.mouse.right||S.ads?16:32;
+  const sp=adsing()||S.ads?16:32;
   const spread=U.clamp(sp+S.recoil*420,16,86);
   D.crosshair.style.transform='translate(-50%,-50%) scale('+(spread/32)+')';
-  D.crosshair.style.opacity=(S.mouse.right||S.ads)?'.35':'1';
+  D.crosshair.style.opacity=(adsing()||S.ads)?'.35':'1';
   D.hitmarker.style.opacity=S.hitmarkerT>0?1:0;
   const f=D.flashDmg;f.style.opacity=U.clamp(S.damageFlash*.75,0,1);
   D.flashHeal.style.opacity=U.clamp(S.healFlash*.7,0,1);
@@ -1456,9 +1515,9 @@ function hudFrame(dt){
   const da=S.dirT>0?U.clamp(S.dirT,0,1)*.85:0,dirs=D.dmgDirs.children;
   for(let i=0;i<dirs.length;i++)dirs[i].style.opacity=(dirs[i].className===S.dirSide?da:0);
   const locked=document.pointerLockElement===canvas;
-  canvas.style.cursor=(S.mode==='playing'&&!locked)?'crosshair':'';
-  show(D.btnPopout,S.mode==='playing'&&!locked);
-  if(S.mode==='playing'&&!locked){
+  canvas.style.cursor=(S.mode==='playing'&&!locked&&!TOUCH)?'crosshair':'';
+  show(D.btnPopout,S.mode==='playing'&&!locked&&!TOUCH);
+  if(S.mode==='playing'&&!locked&&!TOUCH){
     const edge=Math.abs(S.pointerX)>.82;
     D.interact.innerHTML=edge
       ? '鼠标已到边界 · <b>按住 ← → 继续转向</b> · 或点右上「新窗口打开」获得完整鼠标控制'
@@ -1541,10 +1600,13 @@ function updatePlayer(dt,rt){
   if(key('KeyS')||key('ArrowDown'))tmpMove.sub(f);
   if(key('KeyD'))tmpMove.add(r);
   if(key('KeyA'))tmpMove.sub(r);
+  /* analog stick: +my = forward, +mx = strafe right */
+  if(S.touch.my)tmpMove.addScaledVector(f,S.touch.my);
+  if(S.touch.mx)tmpMove.addScaledVector(r,S.touch.mx);
   const moving=tmpMove.lengthSq()>.001;
   if(moving)tmpMove.normalize();
-  const sprint=key('ShiftLeft')||key('ShiftRight');
-  let speed=(sprint?7.4:4.9)*S.speedMul*(S.mouse.right?.58:1);
+  const sprint=key('ShiftLeft')||key('ShiftRight')||S.touch.sprint;
+  let speed=(sprint?7.4:4.9)*S.speedMul*(adsing()?.58:1);
   const targetVX=tmpMove.x*speed,targetVZ=tmpMove.z*speed;
   player.vel.x=U.damp(player.vel.x,targetVX,moving?11:8,rt);
   player.vel.z=U.damp(player.vel.z,targetVZ,moving?11:8,rt);
@@ -1577,7 +1639,7 @@ function updatePlayer(dt,rt){
   S.recoil=U.damp(S.recoil,0,7,rt);
   S.kick=U.damp(S.kick,0,9,rt);
   S.swayX=U.damp(S.swayX,0,7,rt);S.swayY=U.damp(S.swayY,0,7,rt);
-  S.ads=!!S.mouse.right;
+  S.ads=adsing();
 
   /* zed-time */
   if(S.ztActive>0){
@@ -1588,9 +1650,11 @@ function updatePlayer(dt,rt){
   P.params.zed=U.damp(P.params.zed,S.ztActive>0?1:0,4,rt);
 
   /* firing */
-  if(S.mouse.down&&!S.reloading){
+  if(firing()&&!S.reloading){
     const w=curW();
-    if(w.auto||S.mouse.pressed)fire();
+    /* touch fire is treated as "pressed" every frame so semi-auto weapons
+       still fire at their own rate while the finger stays down */
+    if(w.auto||S.mouse.pressed||S.touch.fire)fire();
   }
   S.mouse.pressed=false;
 

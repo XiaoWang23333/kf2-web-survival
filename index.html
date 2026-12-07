@@ -2,10 +2,63 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#070809">
 <link rel="icon" href="data:,">
 <title>KILLING FLOOR 2 — WEB SURVIVAL</title>
 <script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
+<script>
+/* Logical viewport. On a touch-only device held in portrait we rotate #app by
+   90deg so the game is ALWAYS rendered in landscape; width/height are swapped
+   for the renderer, camera and post-processing. Must run before game.js. */
+(function(){
+  var coarse=window.matchMedia&&matchMedia('(pointer:coarse)').matches;
+  var fine=window.matchMedia&&matchMedia('(pointer:fine)').matches;
+  var forced=/[?&]mobile=1/.test(location.search);
+  var touch=forced||(coarse&&!fine);
+  function dims(){
+    var w=window.innerWidth,h=window.innerHeight;
+    return (touch&&h>w)?{w:h,h:w,portrait:true}:{w:w,h:h,portrait:false};
+  }
+  var KV=window.KF_VIEW={
+    touch:touch,forced:forced,
+    w:function(){return dims().w;},h:function(){return dims().h;},
+    isPortrait:function(){return dims().portrait;}
+  };
+  function layout(){
+    var d=dims();
+    var root=document.documentElement;
+    root.classList.toggle('touch-mode',touch);
+    root.classList.toggle('force-landscape',d.portrait);
+    /* CSS vw/vh keep measuring the PHYSICAL portrait screen even though #app
+       is rotated, so expose the logical landscape box for all layout maths. */
+    root.style.setProperty('--kw',d.w+'px');
+    root.style.setProperty('--kh',d.h+'px');
+    if(!d.portrait)root.classList.remove('portrait-dismissed');
+    var app=document.getElementById('app');
+    if(app){
+      if(d.portrait){
+        /* rotate the landscape frame 90deg about the top-left corner, then
+           shift it back onto the physical portrait screen */
+        app.style.width=d.w+'px';app.style.height=d.h+'px';
+        app.style.transform='translateX('+d.h+'px) rotate(90deg)';
+      }else{
+        app.style.width='';app.style.height='';app.style.transform='';
+      }
+    }
+    if(window.KF&&KF.mobile&&KF.mobile.resize)KF.mobile.resize();
+  }
+  KV.layout=layout;
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',layout);
+  else layout();
+  window.addEventListener('resize',layout);
+  window.addEventListener('orientationchange',function(){setTimeout(layout,150);});
+  if(window.screen&&screen.orientation&&screen.orientation.addEventListener)
+    screen.orientation.addEventListener('change',function(){setTimeout(layout,150);});
+})();
+</script>
 <style>
 :root{
   --red:#d01c1c; --red2:#ff3030; --amber:#ffb43c; --steel:#8a949c;
@@ -267,6 +320,144 @@ canvas{display:block;position:absolute;inset:0}
   #menu .inner{grid-template-columns:1fr;gap:22px}#menu .card{display:none}
   .traderBody{grid-template-columns:repeat(2,1fr)}
 }
+
+/* ---------- mobile: forced landscape ---------- */
+/* A browser cannot force the OS to rotate (iOS Safari ignores orientation.lock),
+   so in portrait we rotate the whole app into a landscape frame instead. The
+   renderer/camera use KF_VIEW.w()/h(), which are the swapped logical sizes. */
+html.force-landscape #app{
+  position:fixed;left:0;top:0;right:auto;bottom:auto;
+  transform-origin:0 0;
+}
+html.touch-mode,html.touch-mode body{touch-action:none;-webkit-user-select:none;
+  -webkit-touch-callout:none;overscroll-behavior:none}
+html.touch-mode #btnPopout,html.touch-mode #btnPopoutMenu{display:none}
+html.touch-mode .hint,html.touch-mode #menu .card{display:none}
+.mOnly{display:none}
+html.touch-mode .mOnly{display:inline}
+html.touch-mode #menu .inner{grid-template-columns:1fr;gap:14px;width:94vw}
+html.touch-mode #menu h1{font-size:clamp(40px,7vw,76px)}
+html.touch-mode #menu .tag{margin-top:10px;font-size:10px}
+html.touch-mode #menu .desc{margin-top:12px;font-size:11.5px;line-height:1.55;max-height:31vh;overflow:auto}
+html.touch-mode #menu .startrow{margin-top:16px}
+html.touch-mode .btn{padding:11px 22px;font-size:16px}
+html.touch-mode .traderPanel{width:96vw}
+html.touch-mode .traderHead{padding:12px 16px 10px}
+html.touch-mode .traderHead h2{font-size:22px}
+html.touch-mode .traderBody{padding:12px 16px;max-height:52vh;grid-template-columns:repeat(3,1fr);gap:8px}
+html.touch-mode .item{min-height:78px;padding:9px 10px}
+html.touch-mode .item .nm{font-size:11px}html.touch-mode .item .ds{font-size:9px;margin-top:3px}
+html.touch-mode .traderFoot{padding:10px 16px 12px}
+html.touch-mode .traderFoot .tip{display:none}
+html.touch-mode #endStats .v{font-size:20px}html.touch-mode #endStats div{padding:10px 5px}
+
+/* compact HUD for a short landscape viewport (e.g. 844x390) */
+html.touch-mode #hud .corner{bottom:10px}
+html.touch-mode #hpBox{left:160px;bottom:10px;width:150px}
+html.touch-mode #hud #ammoBox{right:10px;top:48px;bottom:auto;width:170px}
+html.touch-mode #ammoMag{font-size:34px}
+html.touch-mode #ammoReserve{font-size:13px}
+html.touch-mode #wpnName{font-size:13px}
+html.touch-mode #wpnSlot{display:none}
+html.touch-mode #wpnStrip{display:none}
+html.touch-mode #medHint{display:none}
+html.touch-mode .statLabel{font-size:8px}
+html.touch-mode #topHud{top:8px;width:min(300px,44vw)}
+html.touch-mode #waveTitle{font-size:11px}
+html.touch-mode #waveSub{font-size:8px;margin-top:3px}
+html.touch-mode #doshBox{top:8px;right:10px}
+html.touch-mode #dosh{font-size:21px}
+html.touch-mode #ztBox{top:8px;left:10px;width:120px}
+html.touch-mode #killfeed{display:none}
+html.touch-mode #bossBox{top:40px;width:min(330px,48vw)}
+html.touch-mode #bossName{font-size:12px}
+html.touch-mode #squadBox{left:10px;bottom:auto;top:48px;width:132px;gap:3px}
+html.touch-mode .sq{padding:2px 5px 3px}
+html.touch-mode .sqName{font-size:10px}
+html.touch-mode .sqPerk,html.touch-mode .sqSt{font-size:7px}
+html.touch-mode .sqBar{height:3px;margin-top:2px}
+html.touch-mode #ztAbilities{display:none}
+html.touch-mode .za{padding:3px 6px}
+html.touch-mode .za b{font-size:10px}
+html.touch-mode .za span{font-size:7px;margin-top:1px}
+html.touch-mode #squadHint{bottom:auto;top:36%;font-size:11px}
+html.touch-mode #interact{display:none}   /* R/Q/G buttons already show these actions */
+html.touch-mode #banner .big{font-size:clamp(30px,5vw,54px)}
+html.touch-mode #waveClear{padding:8px 18px;top:36%}
+html.touch-mode .wcBig{font-size:22px}
+
+/* Portrait is rotated: every vw/vh below must use the LOGICAL landscape box,
+   otherwise the menu collapses into a narrow strip and the start button is
+   pushed off the physical screen. These come last so they win on ties. */
+html.force-landscape #loading .mark{font-size:clamp(48px,calc(var(--kw)*.09),120px)}
+html.force-landscape #loadWrap{width:min(460px,calc(var(--kw)*.70))}
+html.force-landscape #menu .inner{width:calc(var(--kw) - 56px)}
+html.force-landscape #menu h1{font-size:clamp(40px,calc(var(--kw)*.075),76px)}
+html.force-landscape #menu .desc{max-height:calc(var(--kh)*.31)}
+html.force-landscape .traderPanel{width:calc(var(--kw) - 32px)}
+html.force-landscape .traderBody{max-height:calc(var(--kh)*.52)}
+html.force-landscape .endPanel{width:min(680px,calc(var(--kw)*.90))}
+html.force-landscape #endTitle{font-size:clamp(58px,calc(var(--kw)*.10),120px)}
+html.force-landscape #topHud{width:min(300px,calc(var(--kw)*.44))}
+html.force-landscape #bossBox{width:min(330px,calc(var(--kw)*.48))}
+html.force-landscape #banner .big{font-size:clamp(30px,calc(var(--kw)*.05),54px)}
+
+/* ---------- mobile: touch controls ---------- */
+#mc{position:absolute;inset:0;z-index:38;pointer-events:none}
+#mc.hidden{display:none}
+#mcLook{position:absolute;left:34%;top:0;right:0;bottom:0;pointer-events:auto;touch-action:none}
+#mcStick{position:absolute;left:18px;bottom:18px;width:132px;height:132px;pointer-events:auto;touch-action:none}
+#mcStickBase{position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(circle,rgba(10,14,18,.36),rgba(6,9,12,.60));
+  border:2px solid rgba(190,205,215,.30);box-shadow:inset 0 0 22px rgba(0,0,0,.5)}
+#mcStickKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px 0 0 -28px;
+  border-radius:50%;background:radial-gradient(circle at 38% 32%,rgba(210,225,235,.62),rgba(70,84,94,.72));
+  border:2px solid rgba(225,238,245,.62);box-shadow:0 3px 14px rgba(0,0,0,.6);
+  transition:transform .06s linear}
+#mcFire{position:absolute;right:22px;bottom:24px;width:104px;height:104px;border-radius:50%;
+  pointer-events:auto;touch-action:none;border:2px solid rgba(255,120,100,.72);
+  background:radial-gradient(circle at 40% 35%,rgba(196,48,32,.72),rgba(92,10,10,.80));
+  color:#fff;font:italic 19px Impact,"Arial Black",sans-serif;letter-spacing:.12em;
+  box-shadow:0 0 26px rgba(210,35,25,.34),inset 0 0 20px rgba(0,0,0,.42)}
+#mcFire.on{background:radial-gradient(circle at 40% 35%,rgba(255,86,58,.92),rgba(128,14,10,.88));
+  transform:scale(.94)}
+#mcPad{position:absolute;right:140px;bottom:18px;display:grid;
+  grid-template-columns:repeat(3,52px);gap:6px;pointer-events:none}
+.mb{pointer-events:auto;touch-action:none;height:44px;padding:0;border-radius:5px;
+  border:1px solid rgba(180,196,206,.42);background:rgba(10,14,18,.68);
+  color:#dbe4ea;font:11px "Segoe UI",Arial,sans-serif;letter-spacing:.04em;
+  box-shadow:0 2px 9px rgba(0,0,0,.5)}
+.mb b{display:block;font:italic 14px Impact,sans-serif;color:#ffc978;line-height:1.1}
+.mb.on{border-color:#ff6a4a;background:rgba(150,30,20,.78);color:#fff}
+#mcTop{position:absolute;bottom:60px;left:50%;transform:translateX(-50%);display:flex;gap:8px;pointer-events:none}
+#mcTop .mb{height:32px;min-width:52px}
+#mcWpn{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:8px;pointer-events:none}
+#mcWpn .mb{height:36px;min-width:58px}
+
+/* portrait gate — sits OUTSIDE #app so it stays upright on the physical
+   screen. Covers the sideways game until the phone is actually rotated. */
+#mcRotate{position:fixed;inset:0;z-index:150;display:none;
+  align-items:center;justify-content:center;text-align:center;pointer-events:auto;
+  background:rgba(4,6,9,.90);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);
+  font:12px "Segoe UI",Arial,sans-serif;color:#dbe4ea}
+html.force-landscape #mcRotate{display:flex}
+html.force-landscape.portrait-dismissed #mcRotate{display:none}
+.rrCard{max-width:80vw;padding:26px 30px 24px;border:1px solid rgba(255,180,60,.55);
+  background:linear-gradient(180deg,rgba(24,28,32,.97),rgba(9,12,15,.97));
+  box-shadow:0 12px 48px rgba(0,0,0,.85),0 0 46px rgba(255,150,40,.10)}
+#mcRotate .ri{display:block;font-size:76px;line-height:1;color:#ffb43c;
+  animation:riSpin 2.2s ease-in-out infinite}
+.rrTitle{margin-top:12px;font:italic 30px Impact,"Arial Black",sans-serif;
+  letter-spacing:.12em;color:#ffb43c}
+.rrSub{margin-top:10px;color:#9aa3aa;font-size:12px;line-height:1.75}
+#mcRotateClose{margin-top:20px;pointer-events:auto;background:rgba(255,180,60,.10);
+  border:1px solid rgba(255,180,60,.55);color:#ffd08a;
+  font:12px "Segoe UI",Arial,sans-serif;padding:9px 20px;cursor:pointer}
+#mcRotateReopen{position:fixed;right:12px;bottom:12px;z-index:151;display:none;
+  pointer-events:auto;background:rgba(8,12,16,.92);border:1px solid rgba(255,180,60,.55);
+  color:#ffb43c;font:12px "Segoe UI",Arial,sans-serif;padding:7px 12px;cursor:pointer}
+html.force-landscape.portrait-dismissed #mcRotateReopen{display:block}
+@keyframes riSpin{0%,100%{transform:rotate(-18deg)}50%{transform:rotate(72deg)}}
 </style>
 </head>
 <body>
@@ -284,7 +475,7 @@ canvas{display:block;position:absolute;inset:0}
       <div>
         <h1 class="kf-title">KILLING<br><span>FLOOR 2</span></h1>
         <div class="tag">WEB EDITION // SURVIVAL VERTICAL SLICE</div>
-        <div class="desc">合作波次射击的网页复原。守住实验场，<b>十波 Zed 潮 / 16 类敌人</b>，用爆头积累 <b>ZED-TIME</b>，在商人那里把 Dosh 换成弹药与护甲。<br><b>3 名 AI 队友</b>与你并肩作战：REYES（突击）、FOSTER（支援）、TANAKA（医疗）。他们各自有独立的反应、转向与开火节奏，主要负责<b>压制与掩护</b>，清场仍要靠你；头顶只留一根血条，医疗兵会持续治疗全队，倒地后靠近<b>按住 E</b> 救起。<br><b>ZED-TIME</b> 期间三人各展专属能力：REYES 战术扫描（绿色扫描波＋标记，命中增伤）、FOSTER 压制护罩（蓝色能量罩替你挡伤）、TANAKA 战地急救（米白治疗波＋全队回血）。<br>第 8 波 <b>HANS VOLTER</b> 拦路，最后一波 <b>THE PATRIARCH</b> 亲自收尾。共 <b>10 把武器</b>：从 AK-12、M870、AA-12 到 RPG-7 与火焰喷射器，按 1–0 或滚轮切换，<b>开局全部可用</b>，每一发都有可见弹道。</div>
+        <div class="desc">合作波次射击的网页复原。守住实验场，<b>十波 Zed 潮 / 16 类敌人</b>，用爆头积累 <b>ZED-TIME</b>，在商人那里把 Dosh 换成弹药与护甲。<br><b>3 名 AI 队友</b>与你并肩作战：REYES（突击）、FOSTER（支援）、TANAKA（医疗）。他们各自有独立的反应、转向与开火节奏，主要负责<b>压制与掩护</b>，清场仍要靠你；头顶只留一根血条，医疗兵会持续治疗全队，倒地后靠近<b>按住 E</b> 救起。<br><b>ZED-TIME</b> 期间三人各展专属能力：REYES 战术扫描（绿色扫描波＋标记，命中增伤）、FOSTER 压制护罩（蓝色能量罩替你挡伤）、TANAKA 战地急救（米白治疗波＋全队回血）。<br>第 8 波 <b>HANS VOLTER</b> 拦路，最后一波 <b>THE PATRIARCH</b> 亲自收尾。共 <b>10 把武器</b>：从 AK-12、M870、AA-12 到 RPG-7 与火焰喷射器，按 1–0 或滚轮切换，<b>开局全部可用</b>，每一发都有可见弹道。<span class="mOnly"><br><br><b>手机横版</b>：默认以横版铺满，横握手机即自动全屏；左侧摇杆移动、右侧滑动瞄准，右下按住开火，其余动作在屏幕下方按钮。</span></div>
         <div class="startrow">
           <button class="btn" id="btnStart">进入战场</button>
           <button class="btn ghost" id="btnPopoutMenu">在新窗口打开 · 完整鼠标控制</button>
@@ -338,6 +529,29 @@ canvas{display:block;position:absolute;inset:0}
       <div class="za" style="border-left-color:#8fd0ff"><b style="color:#8fd0ff">FOSTER · BULWARK</b><span>蓝色护罩 · 吸收 48 点伤害</span></div>
       <div class="za" style="border-left-color:#ffe3a0"><b style="color:#ffe3a0">TANAKA · TRIAGE</b><span>战地急救 · 全队持续回血</span></div>
     </div>
+    <!-- touch controls: hidden on desktop, shown only while playing on touch devices -->
+    <div id="mc" class="hidden">
+      <div id="mcLook"></div>
+      <div id="mcStick"><div id="mcStickBase"></div><div id="mcStickKnob"></div></div>
+      <div id="mcFire">FIRE</div>
+      <div id="mcPad">
+        <button class="mb" data-k="KeyR"><b>R</b>换弹</button>
+        <button class="mb" data-k="KeyQ"><b>Q</b>治疗</button>
+        <button class="mb" data-k="KeyG"><b>G</b>手雷</button>
+        <button class="mb" data-k="KeyF"><b>F</b>手电</button>
+        <button class="mb" data-k="KeyE"><b>E</b>ZED</button>
+        <button class="mb" data-k="Space"><b>↑</b>跳跃</button>
+      </div>
+      <div id="mcTop">
+        <button class="mb" data-k="Escape">暂停</button>
+        <button class="mb" data-k="Sprint">冲刺</button>
+        <button class="mb" data-k="ADS">机瞄</button>
+      </div>
+      <div id="mcWpn">
+        <button class="mb" data-k="WpnPrev">◀ 武器</button>
+        <button class="mb" data-k="WpnNext">武器 ▶</button>
+      </div>
+    </div>
     <div class="scanlines"></div><div class="vig"></div>
     <div id="hpBox" class="corner">
       <div id="hpIcon">✚</div>
@@ -383,10 +597,22 @@ canvas{display:block;position:absolute;inset:0}
   </div>
 </div>
 
+<!-- outside #app: stays upright on the physical portrait screen -->
+<div id="mcRotate">
+  <div class="rrCard">
+    <span class="ri">⟳</span>
+    <div class="rrTitle">请横握手机</div>
+    <div class="rrSub">本作是横版射击 · 横屏后画面自动铺满全屏<br>旋转手机即可继续，无需刷新页面</div>
+    <button id="mcRotateClose">仍要竖屏操作</button>
+  </div>
+</div>
+<button id="mcRotateReopen">⟳ 横屏</button>
+
 <script src="vendor/three.min.js"></script>
 <script src="vendor/assets.js"></script>
 <script src="js/core.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/game.js"></script>
+<script src="js/mobile.js"></script>
 </body>
 </html>
