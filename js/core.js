@@ -508,7 +508,7 @@ W.resolveCircle=function(pos,radius){
 
 /* ============================== POST PROCESSING ============================== */
 const P = KF.post = { params:{bloom:.72,exposure:1.02,grain:.032,vignette:1.0,aberration:.0012,
-  zed:0, damage:0, lowhp:0, flash:0, hit:0} };
+  zed:0, damage:0, lowhp:0, flash:0, hit:0, ads:0, speed:0, lens:.55} };
 
 const VERT='varying vec2 vUv; void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}';
 function shaderMat(uniforms,frag){ return new THREE.ShaderMaterial({uniforms,vertexShader:VERT,fragmentShader:frag,
@@ -539,8 +539,9 @@ P.init=function(renderer,scene,camera){
        gl_FragColor=vec4(s,1.0); }`);
   P.mComp=shaderMat({tBase:{value:P.rtScene.texture},tBloom:{value:P.rtA.texture},
       bloom:{value:.78},exposure:{value:1.22},grain:{value:.055},vig:{value:1.0},ab:{value:.0012},
-      zed:{value:0},dmg:{value:0},lowhp:{value:0},flash:{value:0},hit:{value:0},time:{value:0},res:{value:new THREE.Vector2(size.x,size.y)}},
-    `uniform sampler2D tBase,tBloom; uniform float bloom,exposure,grain,vig,ab,zed,dmg,lowhp,flash,hit,time;
+      zed:{value:0},dmg:{value:0},lowhp:{value:0},flash:{value:0},hit:{value:0},time:{value:0},
+      ads:{value:0},speed:{value:0},lens:{value:.55},res:{value:new THREE.Vector2(size.x,size.y)}},
+    `uniform sampler2D tBase,tBloom; uniform float bloom,exposure,grain,vig,ab,zed,dmg,lowhp,flash,hit,time,ads,speed,lens;
      uniform vec2 res; varying vec2 vUv;
      float hash(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
      vec3 aces(vec3 x){float a=2.51,b=.03,c=2.43,d=.59,e=.14;
@@ -548,12 +549,25 @@ P.init=function(renderer,scene,camera){
      void main(){
        vec2 uv=vUv; vec2 d=(uv-.5);
        float ca=ab*(1.0+length(d)*2.4)+flash*.004;
-       vec3 col;
-       col.r=texture2D(tBase,uv+d*ca).r;
-       col.g=texture2D(tBase,uv).g;
-       col.b=texture2D(tBase,uv-d*ca).b;
+       /* 镜头水痕：稀疏雨滴沿屏幕缓慢下滑，带来轻微折射与高光 */
+       float drop=0.0; vec2 duv=uv;
+       if(lens>0.001){
+         vec2 gp=vec2(uv.x*14.0,uv.y*9.0+time*.22);
+         vec2 cell=floor(gp),local=fract(gp)-.5;
+         drop=smoothstep(.34,.12,length(local))*step(.86,hash(cell));
+         duv+=normalize(local+vec2(.001))*drop*.0045*lens;
+       }
+       /* ADS 景深 + 冲刺径向运动模糊：中心锐利，边缘化开 */
+       float blurAmt=ads*smoothstep(.08,.48,length(d))*.006+speed*.0038;
+       vec3 sharp=vec3(texture2D(tBase,duv+d*ca).r,
+                       texture2D(tBase,duv).g,
+                       texture2D(tBase,duv-d*ca).b);
+       vec3 soft=(texture2D(tBase,duv+d*(ca+blurAmt)).rgb
+                 +texture2D(tBase,duv-d*blurAmt).rgb)*.5;
+       vec3 col=mix(sharp,soft,clamp(ads*smoothstep(.08,.45,length(d))*.72+speed*.32,0.0,.85));
+       col+=vec3(.10,.13,.18)*drop*lens*.5;
        vec3 bl=texture2D(tBloom,uv).rgb;
-       col+=bl*bloom*(1.0+zed*.55);
+       col+=bl*bloom*(1.0+zed*.10);
        col*=exposure;
        col=aces(col);
        /* filmic grade: cold shadows vs warm blood highlights */
@@ -604,6 +618,7 @@ P.render=function(t){
   u.bloom.value=q.bloom;u.exposure.value=q.exposure;u.grain.value=q.grain;u.vig.value=q.vignette;
   u.ab.value=q.aberration;u.zed.value=q.zed;u.dmg.value=q.damage;u.lowhp.value=q.lowhp;
   u.flash.value=q.flash;u.hit.value=q.hit;u.time.value=t;
+  u.ads.value=q.ads;u.speed.value=q.speed;u.lens.value=q.lens;
   pass(P.mComp,null);
 };
 

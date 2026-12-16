@@ -46,7 +46,10 @@ const S={
   nextFire:0, reloadEnd:0, reloading:false,
   fireLight:null,
   bannerQueue:[],
-  endWin:false
+  endWin:false,
+  /* first-person camera language */
+  adsK:0, roll:0, landKick:0, viewKick:0, kickYaw:0, kickPitch:0,
+  shoulder:false, shK:0, swayVX:0, swayVY:0, camSpeed:0, lowBreath:0
 };
 const player={pos:new T.Vector3(0,1.7,22),vel:new T.Vector3(),vy:0,
   yaw:0,pitch:0,hp:100,armor:75,grounded:true};
@@ -176,9 +179,30 @@ window.KF.debugHoldTracers=(s)=>{S.pTracers.forEach(t=>{t.life=t.maxLife=s||1.2;
   return S.pTracers.length;};
 window.KF.debugResetAim=()=>{
   S.recoilPitch=0;S.recoil=0;S.kick=0;S.swayX=0;S.swayY=0;S.shake=0;S.bob=0;
+  S.adsK=0;S.roll=0;S.landKick=0;S.viewKick=0;S.kickYaw=0;S.kickPitch=0;
+  S.shoulder=false;S.shK=0;S.swayVX=0;S.swayVY=0;S.camSpeed=0;
   player.yaw=0;player.pitch=0;player.pos.set(0,1.7,22);
   camera.position.copy(player.pos);camera.rotation.set(0,0,0);
+  camera.fov=76;camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);return true;
+};
+/* 第一人称镜头系统回归探针 */
+window.KF.debugAllyGap=()=>S.allies.map(a=>({
+  name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
+  visible:a.root.visible,gap:ALLY_GAP}));
+window.KF.debugView=()=>{
+  const v=curV();
+  return {fov:+camera.fov.toFixed(2),near:camera.near,
+    roll:+camera.rotation.z.toFixed(4),adsK:+S.adsK.toFixed(3),
+    shoulder:S.shoulder,shK:+S.shK.toFixed(3),
+    cam:[+camera.position.x.toFixed(3),+camera.position.y.toFixed(3),+camera.position.z.toFixed(3)],
+    gun:{pos:[+v.group.position.x.toFixed(3),+v.group.position.y.toFixed(3),+v.group.position.z.toFixed(3)],
+         rot:[+v.group.rotation.x.toFixed(3),+v.group.rotation.y.toFixed(3),+v.group.rotation.z.toFixed(3)],
+         rigY:+v.rig.rotation.y.toFixed(3),
+         muzzleWorld:v.muzzle.getWorldPosition(new T.Vector3()).toArray().map(n=>+n.toFixed(3))},
+    post:{ads:P.params.ads,speed:P.params.speed,lens:P.params.lens},
+    landKick:+S.landKick.toFixed(3),viewKick:+S.viewKick.toFixed(3),
+    sway:[+S.swayVX.toFixed(4),+S.swayVY.toFixed(4)]};
 };
 /* --- squad UI / wave transition / zed-time ability probes --- */
 window.KF.debugTagInfo=()=>S.allies.map(a=>({
@@ -238,7 +262,10 @@ window.KF.debug=()=>({mode:S.mode,wave:S.wave,queue:S.queue.length,zeds:S.zeds.l
   keys:Object.keys(S.keys).filter(k=>S.keys[k])});
 
 /* muzzle light */
-const muzzleLight=new T.PointLight(0xffb765,0,11,2);camera.add(muzzleLight);S.muzzleLight=muzzleLight;
+const muzzleLight=new T.PointLight(0xffb765,0,8,2);camera.add(muzzleLight);S.muzzleLight=muzzleLight;
+/* 视图武器专用冷补光：让枪身金属层次在夜景里读得出来，同时照亮贴脸的 Zed */
+const viewLight=new T.PointLight(0xbcd6f0,1.15,3.4,2);
+viewLight.position.set(.38,-.12,-.55);camera.add(viewLight);
 const flashLight=new T.SpotLight(0xdfe9f0,0,42,Math.PI/7,.45,1.4);
 flashLight.position.set(0,0,0);flashLight.target.position.set(0,0,-10);
 camera.add(flashLight);camera.add(flashLight.target);S.flashLight=flashLight;
@@ -334,6 +361,7 @@ document.addEventListener('keydown',e=>{
   if(k==='KeyQ')useMed();
   if(k==='KeyG')throwGrenade();
   if(k==='KeyF')toggleFlash();
+  if(k==='KeyV'&&!e.repeat){S.shoulder=!S.shoulder;A.switchW();}
   /* E is shared: near a downed squadmate it is hold-to-revive, otherwise Zed-Time */
   if(k==='KeyE'&&!S.reviveTarget)tryZedTime();
 });
@@ -546,8 +574,12 @@ function muzzleFlash(strength){
   v.muzzle.rotation.z=Math.random()*6.28;
   v.muzzle.scale.setScalar(U.rand(.85,1.25)*strength);
   S.flashT=.055;
-  muzzleLight.position.copy(v.muzzle.position).add(v.group.position);
-  muzzleLight.intensity=5.5*strength;
+  /* muzzle now lives under the 180deg rig: its local position is NOT camera
+     space. Convert the real world muzzle back into camera local coordinates. */
+  camera.updateMatrixWorld(true);
+  v.muzzle.getWorldPosition(viewTmp);camera.worldToLocal(viewTmp);
+  muzzleLight.position.copy(viewTmp);
+  muzzleLight.intensity=3.4*strength;
 }
 function fire(){
   const w=curW();
@@ -801,6 +833,10 @@ function hurtPlayer(amount,from){
   const absorbed=Math.min(player.armor,amount*.75);
   player.armor-=absorbed;player.hp-=amount-absorbed;
   S.damageFlash=Math.min(1.4,S.damageFlash+.85);S.shake+=.22;A.hurt();
+  /* 受击镜头冲击：短促的偏航/俯仰与回弹，让伤害有"被打歪"的体感 */
+  S.viewKick=Math.min(1.5,S.viewKick+.65);
+  S.kickYaw=U.rand(-.035,.035);S.kickPitch=U.rand(-.028,.028);
+  S.roll+=U.rand(-.012,.012);
   /* directional damage indicator */
   const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   const rx=Math.cos(player.yaw),rz=-Math.sin(player.yaw);
@@ -1070,19 +1106,26 @@ function disposePlayerTracer(t){
   [t.glow,t.core].forEach(m=>{scene.remove(m);m.geometry.dispose();m.material.dispose();});
 }
 function addPlayerTracer(from,to,kind){
-  let v=to.clone().sub(from),len=v.length();
-  if(len<1.2)return;
-  /* Start a few metres downrange: a cylinder beginning 0.6 m from the eye is
-     perspective-blown into a huge white wedge and washes the whole screen out.
-     The muzzle flash covers the missing first metres. */
-  const start=from.clone().addScaledVector(v.clone().normalize(),Math.min(1.6,len*.22));
-  v=to.clone().sub(start);len=v.length();
+  let v=to.clone().sub(from),len0=v.length();
+  if(len0<1.2)return;
+  const dir=v.clone().normalize();
+  /* Start far enough downrange that no part of the beam sits near the eye.
+     A point-blank hit used to begin ~0.4 m out, where even a 2 cm cone becomes
+     a screen-wide white pillar once perspective is applied. */
+  const dFrom=from.distanceTo(camera.position);
+  const skip=U.clamp(Math.max(2.4-dFrom,Math.min(len0*.12,.9)),0,len0*.30);
+  const start=from.clone().addScaledVector(dir,skip);
+  v=to.clone().sub(start);let len=v.length();
+  if(len<.6)return;
   const zt=S.ztActive>0;
   const col=zt?0x9fd8ff:(TRACER_COLOR[kind]||0xffcf7a);
   const life=zt?.24:.13;
-  /* Taper the beam so it stays a constant ~7px wide on screen: a parallel
-     cylinder is either invisible downrange or a fat wedge near the muzzle. */
-  const near=3.0,rNear=.010,rFar=rNear*(near+len)/near;
+  /* Taper by ACTUAL camera distance, not a hardcoded 3 m: this keeps the
+     angular (screen-space) width constant over the whole beam. A fixed near
+     radius turns close shots into a giant white wedge. */
+  const nearDist=Math.max(.5,start.distanceTo(camera.position));
+  const rNear=U.clamp(nearDist*.0048,.008,.040);
+  const rFar=U.clamp(rNear*(nearDist+len)/nearDist,.008,.42);
   const mk=(scale,opacity,additive,depth)=>{
     const geo=new T.CylinderGeometry(rFar*scale,rNear*scale,len,6,1,true);
     const mat=new T.MeshBasicMaterial({color:col,transparent:true,opacity,
@@ -1094,7 +1137,7 @@ function addPlayerTracer(from,to,kind){
     mesh.frustumCulled=false;mesh.renderOrder=4;scene.add(mesh);
     return mesh;
   };
-  const glow=mk(2.2,.16,false,true),core=mk(1,.85,true,false);
+  const glow=mk(2.2,.13,false,true),core=mk(1,.74,true,false);
   S.pTracers.push({glow,core,life,maxLife:life,len});
   while(S.pTracers.length>48){disposePlayerTracer(S.pTracers.shift());}
 }
@@ -1121,7 +1164,7 @@ function updateTracers(dt){
     const t=S.pTracers[i];t.life-=dt;
     if(t.life<=0){disposePlayerTracer(t);S.pTracers.splice(i,1);continue;}
     const k=U.clamp(t.life/t.maxLife,0,1),s=.35+.65*k;
-    t.core.material.opacity=.82*k;t.glow.material.opacity=.14*k;
+    t.core.material.opacity=.74*k;t.glow.material.opacity=.13*k;
     t.core.scale.set(s,1,s);t.glow.scale.set(s,1,s);
   }
 }
@@ -1157,6 +1200,30 @@ function updateSquadHint(){
     : '按住 <b>E</b> 救起 '+a.name+' / DOWN';
   D.squadHint.style.opacity=1;
 }
+/* A first-person camera is only ~1.7 m off the floor and its near plane is
+   4 cm: a teammate walking through the player fills the whole screen with
+   inside-out torso polygons. Sprint (7.4 m/s) is faster than the mates'
+   follow speed, and wall resolution can shove them back in, so clamp the
+   horizontal gap every frame with the player as the highest priority —
+   the same rule that keeps zeds out of the eye. Applies to downed mates too. */
+const ALLY_GAP=1.95;
+function keepAllyOutOfCamera(a){
+  const apx=a.pos.x-player.pos.x,apz=a.pos.z-player.pos.z;
+  let apd=Math.hypot(apx,apz);
+  if(apd<ALLY_GAP){
+    if(apd<.001){a.pos.x=player.pos.x+ALLY_GAP;a.pos.z=player.pos.z;}
+    else{const k=ALLY_GAP/apd;
+      a.pos.x=player.pos.x+apx*k;a.pos.z=player.pos.z+apz*k;}
+    W.resolveCircle(a.pos,.40);
+    const nx=a.pos.x-player.pos.x,nz=a.pos.z-player.pos.z,nd=Math.hypot(nx,nz);
+    if(nd<ALLY_GAP&&nd>.001){
+      a.pos.x=player.pos.x+nx/nd*ALLY_GAP;
+      a.pos.z=player.pos.z+nz/nd*ALLY_GAP;
+    }
+  }
+  a.root.visible=Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z)>1.05;
+  a.root.position.copy(a.pos);
+}
 function updateAllies(dt){
   /* formation heading eases toward the player's aim instead of snapping */
   let dy=player.yaw-S.squadYaw;
@@ -1177,6 +1244,7 @@ function updateAllies(dt){
 
   for(let i=0;i<S.allies.length;i++){
     const a=S.allies[i];
+    keepAllyOutOfCamera(a);
     if(a.down){
       a.downT+=dt;
       a.vis.tag.draw(0,'DOWN');
@@ -1208,8 +1276,7 @@ function updateAllies(dt){
         }
       }
     }
-    a.root.position.copy(a.pos);
-
+    keepAllyOutOfCamera(a);   /* re-clamp after movement / wall resolution */
     /* staggered thinking: each mate re-evaluates its target on its own reaction
        clock, and a fresh target costs a short acquire delay. No shared tick. */
     a.think-=dt;
@@ -1636,6 +1703,10 @@ function startGame(){
   show(D.menu,false);show(D.end,false);show(D.pause,false);show(D.trader,false);show(D.hud,true);
   S.mode='playing';S.t=0;S.gameT=0;S.nextFire=0;S.reloadEnd=0;S.reloading=false;
   S.flashT=0;S.swingT=0;S.shake=0;S.swayX=0;S.swayY=0;S.ztActive=0;
+  S.adsK=0;S.roll=0;S.landKick=0;S.viewKick=0;S.kickYaw=0;S.kickPitch=0;
+  S.shoulder=false;S.shK=0;S.swayVX=0;S.swayVY=0;S.camSpeed=0;S.lowBreath=0;
+  camera.rotation.z=0;camera.fov=76;camera.updateProjectionMatrix();
+  P.params.ads=0;P.params.speed=0;P.params.lens=.55;
   clearInput();S.hadLock=false;S.lockFailed=false;
   S.hitStop=0;S.dirT=0;S.dirSide='';P.params.hit=0;
   D.ztOverlay.classList.remove('on');P.params.zed=0;
@@ -1666,7 +1737,7 @@ function resume(){
 }
 
 /* ============================== PLAYER UPDATE ============================== */
-const tmpDir=new T.Vector3(),tmpMove=new T.Vector3();
+const tmpDir=new T.Vector3(),tmpMove=new T.Vector3(),viewTmp=new T.Vector3();
 function updatePlayer(dt,rt){
   /* keyboard turn: unlimited, held-key only, works without pointer lock */
   let turn=0;
@@ -1694,17 +1765,38 @@ function updatePlayer(dt,rt){
   player.vel.z=U.damp(player.vel.z,targetVZ,moving?11:8,rt);
   player.pos.x+=player.vel.x*rt;player.pos.z+=player.vel.z*rt;
   /* jump & gravity */
+  const wasGrounded=player.grounded;
   if((key('Space'))&&player.grounded){player.vy=5.6;player.grounded=false;}
   player.vy-=17*rt;player.pos.y+=player.vy*rt;
-  if(player.pos.y<=1.7){player.pos.y=1.7;player.vy=0;player.grounded=true;}
+  if(player.pos.y<=1.7){
+    if(!wasGrounded)S.landKick=U.clamp(-player.vy*.020,0,.16);
+    player.pos.y=1.7;player.vy=0;player.grounded=true;
+  }
   W.resolveCircle(player.pos,.42);
 
-  /* head bob + view shake */
+  /* head bob + view shake + 第一人称镜头语言 */
   const spd=Math.hypot(player.vel.x,player.vel.z);
   S.bob+=rt*spd*1.55;
   S.shake=U.damp(S.shake,0,6,rt);
   const shakeX=(Math.random()-.5)*S.shake*.022,shakeY=(Math.random()-.5)*S.shake*.022;
-  camera.position.set(player.pos.x+shakeX,player.pos.y+Math.sin(S.bob)*.026*U.clamp(spd/5,0,1)+shakeY,player.pos.z);
+  S.landKick=U.damp(S.landKick,0,9,rt);
+  S.viewKick=U.damp(S.viewKick,0,7,rt);
+  S.kickYaw=U.damp(S.kickYaw,0,9,rt);
+  S.kickPitch=U.damp(S.kickPitch,0,9,rt);
+  S.shK=U.damp(S.shK,S.shoulder?1:0,8,rt);
+  /* 横向移动带出轻微镜头倾斜，快速转视角时枪/镜头有重量差 */
+  const strafe=U.clamp(player.vel.x*r.x+player.vel.z*r.z, -7, 7)/7;
+  const targetRoll=-strafe*.017+S.swayX*.18-S.shK*.012;
+  S.roll=U.damp(S.roll,targetRoll,7,rt);
+  camera.rotation.z=S.roll+S.viewKick*.012*Math.sin(S.realT*41);
+  /* 肩射视角：相机右后偏移，朝向不变，hitscan 方向保持与准星一致 */
+  const shX=S.shK*.62,shZ=S.shK*.30;
+  camera.position.set(
+    player.pos.x + r.x*shX - f.x*shZ + shakeX + S.kickYaw,
+    player.pos.y + Math.sin(S.bob)*.026*U.clamp(spd/5,0,1) + shakeY
+      - S.landKick - S.shK*.05 + S.kickPitch,
+    player.pos.z + r.z*shX - f.z*shZ);
+  S.camSpeed=U.damp(S.camSpeed,U.clamp(spd/7.4,0,1),6,rt);
 
   /* timers */
   P.params.hit=U.damp(P.params.hit,0,8,rt);
@@ -1720,8 +1812,12 @@ function updatePlayer(dt,rt){
   }
   S.recoil=U.damp(S.recoil,0,7,rt);
   S.kick=U.damp(S.kick,0,9,rt);
+  /* 弹簧式惯性 sway：枪比视角慢一拍，转身时有重量感 */
+  S.swayVX=U.damp(S.swayVX,S.swayX,9,rt);
+  S.swayVY=U.damp(S.swayVY,S.swayY,9,rt);
   S.swayX=U.damp(S.swayX,0,7,rt);S.swayY=U.damp(S.swayY,0,7,rt);
   S.ads=adsing();
+  S.adsK=U.damp(S.adsK,S.ads?1:0,11,rt);
 
   /* zed-time */
   if(S.ztActive>0){
@@ -1740,15 +1836,20 @@ function updatePlayer(dt,rt){
   }
   S.mouse.pressed=false;
 
-  /* view weapon transform */
+  /* view weapon transform：ADS 连续过渡 + 惯性 sway + 落地/肩射补偿 */
   const v=curV(),b=v.base;
-  const adsK=S.ads?1:0;
-  const tx=U.lerp(b.x,0.0,adsK)+S.swayX+Math.cos(S.bob)*.009*U.clamp(spd/5,0,1);
-  const ty=U.lerp(b.y,-0.165,adsK)+S.swayY+Math.sin(S.bob*2)*.008*U.clamp(spd/5,0,1)-S.recoil*.35;
-  const tz=U.lerp(b.z,-0.44,adsK)+S.recoil*.42;
+  const adsK=S.adsK;
+  const swx=S.swayVX+S.swayX*.35,swy=S.swayVY+S.swayY*.35;
+  const bobAmt=U.clamp(spd/5,0,1)*(1-adsK*.7);
+  const tx=U.lerp(b.x,0.0,adsK)+swx+Math.cos(S.bob)*.011*bobAmt+S.shK*.10;
+  const ty=U.lerp(b.y,-0.165,adsK)+swy+Math.sin(S.bob*2)*.010*bobAmt
+           -S.recoil*.35-S.landKick*.30;
+  const tz=U.lerp(b.z,-0.44,adsK)+S.recoil*.42+S.shK*.06;
   v.group.position.set(U.damp(v.group.position.x,tx,14,rt),
                        U.damp(v.group.position.y,ty,14,rt),U.damp(v.group.position.z,tz,14,rt));
-  let rotX=-S.recoil*2.3+S.swayY*1.6,rotY=S.swayX*1.8,rotZ=S.swayX*1.2;
+  let rotX=-S.recoil*2.3+swy*1.6-S.landKick*.30,
+      rotY=swx*1.8+S.roll*.35,
+      rotZ=swx*1.2-S.roll*1.7-S.shK*.05;
   if(S.reloading){
     const p=U.clamp(1-(S.reloadEnd-S.t)/curW().reload,0,1);
     rotX-=Math.sin(p*Math.PI)*.75;rotZ+=Math.sin(p*Math.PI)*.55;
@@ -1757,9 +1858,21 @@ function updatePlayer(dt,rt){
   if(S.swingT>0){S.swingT-=rt;rotZ-=Math.sin((1-S.swingT/.3)*Math.PI)*1.1;}
   if(curW().kind==='melee'&&S.swingT<=0)S.swingT=0;
   v.group.rotation.set(rotX,rotY,rotZ);
-  const targetFov=S.ads?58:((sprint&&spd>3)?81:76);
-  camera.fov=U.damp(camera.fov,targetFov,10,rt);camera.updateProjectionMatrix();
-  muzzleLight.position.copy(v.muzzle.position).add(v.group.position);
+  /* FOV 状态机：腰射 / ADS / 冲刺 / Zed-Time / 肩射 / 低血量呼吸 */
+  S.lowBreath+=rt;
+  const low=U.clamp((45-player.hp)/45,0,1);
+  const breath=Math.sin(S.lowBreath*2.4)*low*1.3;
+  const targetFov=76-18*adsK+(sprint&&spd>3?6:0)*(1-adsK)
+    -(S.ztActive>0?4:0)+S.shK*3+breath+S.viewKick*1.4;
+  camera.fov=U.damp(camera.fov,targetFov,9,rt);camera.updateProjectionMatrix();
+  /* 枪口光跟随 rig 的 180° 朝向修正，用真实世界位置反算相机局部坐标 */
+  camera.updateMatrixWorld(true);
+  v.muzzle.getWorldPosition(viewTmp);camera.worldToLocal(viewTmp);
+  muzzleLight.position.copy(viewTmp);
+  /* 后处理镜头参数：ADS 景深、冲刺径向模糊、夜雨镜头水痕 */
+  P.params.ads=adsK;
+  P.params.speed=S.camSpeed*(sprint?.9:.55)+S.viewKick*.25;
+  P.params.lens=.55+U.clamp(S.ztActive*.18,0,.30);
 }
 
 /* ============================== MAIN LOOP ============================== */
@@ -1798,6 +1911,10 @@ function loop(now){
     camera.position.set(Math.cos(a)*27,10.8+Math.sin(a*.6)*1.6,Math.sin(a)*27);
     camera.lookAt(0,2.2,0);
     camera.fov=68;camera.updateProjectionMatrix();
+    /* 离开对局后收回镜头特效，避免菜单/结算继承 ADS 景深或冲刺模糊 */
+    P.params.ads=U.damp(P.params.ads,0,8,rt);
+    P.params.speed=U.damp(P.params.speed,0,8,rt);
+    P.params.lens=U.damp(P.params.lens,.55,8,rt);
   }
   W.update(rt,S.realT);
   P.render(S.realT);

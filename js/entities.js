@@ -499,6 +499,9 @@ KF.WEAPONS=[
 function wpMat(c,r,m){return mat({color:c,roughness:r,metalness:m});}
 KF.buildViewWeapon=function(id){
   const g=new T.Group();
+  /* 枪模按 +Z 建模；rig 转 180° 让枪口真正指向相机前方 -Z。
+     外层 g 留给 updatePlayer 做 sway/后坐，不会覆盖这个朝向修正。 */
+  const rig=new T.Group();rig.rotation.y=Math.PI;g.add(rig);
   const dark=wpMat(0x1b1f23,.55,.75), mid=wpMat(0x2e3438,.5,.8),
         grip=wpMat(0x101214,.92,.1), wood=wpMat(0x3b2d1d,.85,.05),
         shine=wpMat(0x6e767b,.3,.9), acc=new T.MeshBasicMaterial({color:0x77a8c8});
@@ -506,7 +509,7 @@ KF.buildViewWeapon=function(id){
   const add=(geo,m,x,y,z,rx,ry,rz)=>{
     const o=new T.Mesh(geo,m);o.position.set(x,y,z);
     if(rx!==undefined)o.rotation.set(rx,ry||0,rz||0);
-    g.add(o);return o;
+    rig.add(o);return o;
   };
   let muzzlePos;
   if(id==='ak12'){
@@ -609,13 +612,29 @@ KF.buildViewWeapon=function(id){
     add(bg(.055,.30,.06),wood,0,.05,.03);
     muzzlePos=new T.Vector3(0,.62,.03);
   }
-  /* gloved hands */
-  const handMat=wpMat(0x202528,.95,.05);M.push(handMat);
-  const h1=new T.Mesh(bg(.15,.16,.22),handMat);h1.position.set(.09,-.20,.02);h1.rotation.z=.3;g.add(h1);
-  const h2=new T.Mesh(bg(.14,.15,.20),handMat);h2.position.set(-.06,-.22,-.28);h2.rotation.z=-.25;g.add(h2);
+  /* 通用战术细节：让每把枪在近景都有可读的机械层次，而不是几块光滑方盒 */
+  const groove=wpMat(0x0b0d10,.95,.2);M.push(groove);
+  for(let i=0;i<3;i++){
+    add(bg(.012,.012,.10),groove,.055,.085,.06+i*.11);
+    add(bg(.012,.012,.10),groove,-.055,.085,.06+i*.11);
+  }
+  add(bg(.018,.055,.018),shine,0,.145,muzzlePos.z*.72);   /* front sight post */
+  add(bg(.070,.028,.045),dark,0,.135,.10);                /* rear sight base */
+  add(bg(.10,.020,.10),groove,0,-.28,.16);                /* magazine floor plate */
+  /* gloved hands: 椭球手掌 + 前臂，不再是两块积木 */
+  const handMat=wpMat(0x202528,.95,.05), cuffMat=wpMat(0x121a20,.94,.08);
+  M.push(handMat,cuffMat);
+  const h1=new T.Mesh(sph(.085,10),handMat);
+  h1.scale.set(1.05,1.35,.90);h1.position.set(.10,-.20,.04);h1.rotation.z=.32;rig.add(h1);
+  const a1=new T.Mesh(cg(.062,.080,.30,9),cuffMat);
+  a1.position.set(.16,-.34,-.16);a1.rotation.set(.55,0,.28);rig.add(a1);
+  const h2=new T.Mesh(sph(.080,10),handMat);
+  h2.scale.set(1.0,1.25,.95);h2.position.set(-.07,-.22,-.28);h2.rotation.z=-.25;rig.add(h2);
+  const a2=new T.Mesh(cg(.060,.078,.28,9),cuffMat);
+  a2.position.set(-.13,-.34,-.44);a2.rotation.set(.6,0,-.22);rig.add(a2);
 
   /* muzzle flash */
-  const flash=new T.Group(); flash.position.copy(muzzlePos); g.add(flash);
+  const flash=new T.Group(); flash.position.copy(muzzlePos); rig.add(flash);
   const core=new T.Mesh(sph(.085,8),new T.MeshBasicMaterial({color:0xfff0b0,transparent:true,opacity:0,fog:false}));
   core.scale.set(1,1,1.7); flash.add(core);
   const star=new T.Mesh(new T.ConeGeometry(.14,.42,6),new T.MeshBasicMaterial({color:0xffa330,transparent:true,opacity:0,fog:false}));
@@ -623,8 +642,12 @@ KF.buildViewWeapon=function(id){
   M.push(core.material,star.material);
 
   g.traverse(o=>{if(o.isMesh){o.castShadow=false;o.receiveShadow=false;o.frustumCulled=false;o.renderOrder=10;o.material.fog=false;}});
+  /* 夜景里视图武器不能死黑：给金属件一点极弱自发光保留轮廓 */
+  M.forEach(m=>{if(m.isMeshStandardMaterial){
+    m.emissive=new T.Color(0x0a1016);m.emissiveIntensity=.55;}});
   g.scale.setScalar(.66);
-  return {group:g,muzzle:flash,flashCore:core,flashStar:star,mats:M,base:new T.Vector3(.27,-.25,-.60)};
+  return {group:g,rig:rig,muzzle:flash,flashCore:core,flashStar:star,mats:M,
+    base:new T.Vector3(.27,-.25,-.60)};
 };
 
 /* ============================== PROJECTILES ============================== */
