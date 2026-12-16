@@ -30,6 +30,10 @@ var shot_mode := false
 var selftest_mode := false
 var shot_out := ""
 var playtest_mode := false
+var liveplay_mode := false
+var live_out := "C:/Users/sinwang/WorkBuddy/2026-12-02-15-01-12/kf2-web/godot/_work/liveplay"
+var live_round := 1
+var live_seconds := 45.0
 var charprobe_mode := false
 var running: bool = false
 var menu_mode: String = "start"
@@ -97,6 +101,13 @@ func _ready() -> void:
 			playtest_mode = true
 		if a == "--charprobe":
 			charprobe_mode = true
+		if a.begins_with("--liveplay="):
+			liveplay_mode = true
+			live_out = a.substr(11)
+		if a.begins_with("--round="):
+			live_round = int(a.substr(8))
+		if a.begins_with("--seconds="):
+			live_seconds = float(a.substr(10))
 	_setup_world()
 	_build_arena()
 	_build_player()
@@ -118,7 +129,7 @@ func _ready() -> void:
 		menu_layer.visible = false
 		_show_supply()
 		hud.visible = false
-	elif shot_mode or selftest_mode or playtest_mode:
+	elif shot_mode or selftest_mode or playtest_mode or liveplay_mode:
 		menu_layer.visible = false
 	if shot_mode:
 		if charprobe_mode:
@@ -133,6 +144,8 @@ func _ready() -> void:
 		_selftest()
 	elif playtest_mode:
 		_playtest()
+	elif liveplay_mode:
+		_liveplay()
 	else:
 		_show_menu("start")
 	print("GODOT KF2 READY wave=", wave, " zeds=", zeds.size(), " assets=", 10)
@@ -153,7 +166,7 @@ func _process(delta: float) -> void:
 		zt_cooldown -= rt
 	if not game_over_flag:
 		_update_wave(rt)
-	_update_hud()
+	_update_hud(rt)
 	if rain != null and player != null:
 		rain.global_position = player.global_position + Vector3(0, 9, 0)
 	damage_rect.color.a = maxf(0.0, damage_rect.color.a - rt * 1.8)
@@ -241,7 +254,8 @@ func _box(pos: Vector3, size: Vector3, mat: Material, solid := true) -> MeshInst
 	add_child(mi)
 	if solid:
 		var sb := StaticBody3D.new()
-		sb.collision_layer = 1
+		# layer 1 供玩家/Zed 物理碰撞，layer 16 参与 hitscan，掩体才能真正挡子弹
+		sb.collision_layer = 1 | 16
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()
 		bs.size = size
@@ -297,7 +311,8 @@ func _build_arena() -> void:
 	var wall_mat := _pbr("concrete_block_wall", Vector3(7, 2.2, 1), Color(0.64, 0.64, 0.66))
 	var rust_mat := _pbr("rusty_metal_02", Vector3(3, 2, 1), Color(0.86, 0.78, 0.72))
 	var metal_mat := _pbr("metal_plate", Vector3(2, 2, 1), Color(0.78, 0.82, 0.88))
-	var plat_mat := _pbr("dirty_concrete", Vector3(4, 3, 1), Color(0.72, 0.72, 0.74))
+	# 平台压暗到接近湿沥青，避免矩形亮板在夜景里像贴歪的白地砖
+	var plat_mat := _pbr("dirty_concrete", Vector3(4, 3, 1), Color(0.40, 0.42, 0.46), 0.58, 0.28)
 	var H := 7.0
 	for side in [-1.0, 1.0]:
 		_box(Vector3(0, H / 2.0, side * ARENA), Vector3(ARENA * 2.0, H, 0.8), wall_mat)
@@ -496,11 +511,11 @@ func _build_hud() -> void:
 	hud.add_child(armor_bar)
 
 	# 右下：武器 / 弹药
-	wpn_label = _lbl(hud, "7.62 SERVICE RIFLE", 18, Color(0.86, 0.89, 0.92), Vector2(1190, 790))
+	wpn_label = _lbl(hud, "", 18, Color(0.86, 0.89, 0.92), Vector2(1190, 790))
 	wpn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	wpn_label.size = Vector2(366, 30)
 	wpn_label.position = Vector2(1190, 790)
-	ammo_label = _lbl(hud, "30  /  210", 44, Color(0.98, 0.90, 0.68), Vector2(1250, 818))
+	ammo_label = _lbl(hud, "", 44, Color(0.98, 0.90, 0.68), Vector2(1250, 818))
 	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ammo_label.size = Vector2(306, 60)
 	ammo_label.position = Vector2(1250, 818)
@@ -550,11 +565,14 @@ func _build_hud() -> void:
 	dmg_dir_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	dmg_dir_label.size = Vector2(400, 36)
 	dmg_dir_label.position = Vector2(600, 392)
-	hint_label = _lbl(hud, "WASD 移动 · 鼠标瞄准/开火 · 右键机瞄 · Shift 冲刺 · Space 跳 · E 释放 ZED-TIME · ESC 暂停",
-		14, Color(0.64, 0.68, 0.72), Vector2(400, 856))
+	hint_label = _lbl(hud, "WASD 移动   鼠标瞄准 / 左键开火 / 右键机瞄   R 换弹   Shift 冲刺   E ZED-TIME   ESC 暂停",
+		17, Color(0.78, 0.82, 0.86), Vector2(300, 852))
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hint_label.size = Vector2(800, 26)
-	hint_label.position = Vector2(400, 856)
+	hint_label.size = Vector2(1000, 30)
+	hint_label.position = Vector2(300, 852)
+	# 开局就用真实武器数值刷新 HUD，不再显示硬编码的旧弹匣数
+	var w0: Dictionary = player.WEAPONS[player.cur]
+	update_weapon_hud(str(w0["name"]), player.ammo[player.cur], player.reserve[player.cur], player.cur)
 
 # ============================ 菜单 / 暂停 / 重开 ============================
 
@@ -759,7 +777,7 @@ func crosshair_kick() -> void:
 	if crosshair != null:
 		crosshair.scale = Vector2(1.28, 1.28)
 
-func _update_hud() -> void:
+func _update_hud(rt: float = 0.016) -> void:
 	if hp_label == null:
 		return
 	hp_label.text = str(int(player.hp))
@@ -768,21 +786,23 @@ func _update_hud() -> void:
 	dosh_label.text = "£ %d" % dosh
 	wave_label.text = "WAVE %d / %d" % [maxi(wave, 1), WAVE_MAX]
 	zeds_label.text = "ZEDS REMAINING: %d" % (queue.size() + alive_zeds())
-	crosshair.scale = crosshair.scale.lerp(Vector2.ONE, 0.22)
+	# 所有衰减改成按真实时间，避免 120fps 与 60fps 下反馈时长差一倍
+	crosshair.scale = crosshair.scale.lerp(Vector2.ONE, clampf(rt * 12.0, 0.0, 1.0))
 	if hit_flash > 0.0:
-		hit_flash = maxf(0.0, hit_flash - 0.09)
+		hit_flash = maxf(0.0, hit_flash - rt * 4.5)
 		crosshair.modulate = Color(1, 1, 1).lerp(Color(1.0, 0.36, 0.24), hit_flash)
 	if banner.text != "" and t > banner.get_meta("until", 0.0):
 		banner.text = ""
 	if killfeed.text != "" and t > killfeed.get_meta("until", 0.0):
 		killfeed.text = ""
-	zt_overlay.color.a = lerpf(zt_overlay.color.a, 0.16 if zt_active > 0.0 else 0.0, 0.12)
+	zt_overlay.color.a = lerpf(zt_overlay.color.a, 0.16 if zt_active > 0.0 else 0.0,
+		clampf(rt * 7.0, 0.0, 1.0))
 	if combo_t > 0.0:
-		combo_t -= 0.016
+		combo_t -= rt
 		if combo_t <= 0.0:
 			combo = 0
 	if dmg_dir_label != null and dmg_dir_t > 0.0:
-		dmg_dir_t -= 0.016
+		dmg_dir_t -= rt
 		dmg_dir_label.modulate.a = clampf(dmg_dir_t * 1.6, 0.0, 1.0)
 		if dmg_dir_t <= 0.0:
 			dmg_dir_label.text = ""
@@ -967,17 +987,21 @@ func point_blank_zed(origin: Vector3, fwd: Vector3) -> Variant:
 func zt_damage_mul() -> float:
 	return (1.35 if zt_active > 0.0 else 1.0) * damage_mul
 
+func _charge_zt(v: float) -> void:
+	zt_charge = minf(100.0, zt_charge + v)
+	if zt_charge >= 100.0 and zt_active <= 0.0 and zt_cooldown <= 0.0:
+		try_zed_time()
+
 func on_hit(head: bool) -> void:
 	hit_flash = 1.0
 	if crosshair != null:
 		crosshair.scale = Vector2(1.45 if head else 1.22, 1.45 if head else 1.22)
+	# 正常交火也能攒出 ZED-TIME，爆头只是加速，不再把核心演出锁在爆头后面
+	_charge_zt(8.0 if head else 2.6)
 	if head:
 		headshots += 1
-		zt_charge = minf(100.0, zt_charge + 11.0)
 		play_sfx("headshot")
 		feed("爆头 / HEADSHOT")
-		if zt_charge >= 100.0 and zt_active <= 0.0 and zt_cooldown <= 0.0:
-			try_zed_time()
 
 func try_zed_time() -> void:
 	if zt_charge < 100.0 or zt_active > 0.0 or zt_cooldown > 0.0:
@@ -1001,6 +1025,7 @@ func _end_zed_time() -> void:
 
 func on_zed_killed(z, head: bool) -> void:
 	kills += 1
+	_charge_zt(6.0)
 	if combo_t > 0.0:
 		combo += 1
 	else:
@@ -1143,6 +1168,238 @@ func _capture() -> void:
 	img.save_png(shot_out)
 	print("SHOT SAVED: ", shot_out)
 	get_tree().quit()
+
+# parse_input_event 只更新 Input 单例的键状态，窗口未聚焦时不会派发到 viewport，
+# 所以同一个事件额外直接送进真实的 _input / _unhandled_input 处理链。
+func _live_key(code: int, down: bool) -> void:
+	var e := InputEventKey.new()
+	e.physical_keycode = code
+	e.keycode = code
+	e.pressed = down
+	Input.parse_input_event(e)
+	_input(e)
+	if player != null:
+		player._unhandled_input(e)
+
+func _live_mouse(button: int, down: bool) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = button
+	e.pressed = down
+	e.position = Vector2(800, 450)
+	Input.parse_input_event(e)
+	if player != null:
+		player._unhandled_input(e)
+
+func _live_shot(path: String) -> void:
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	img.save_png(path)
+
+# 真实渲染窗口下的「上手试玩」：注入真实键鼠事件、按真实帧推进、定时抓帧与遥测。
+# 与 --playtest 的区别是不直接调游戏函数，走完整的输入 → physics → hitscan → HUD 链路。
+func _liveplay() -> void:
+	_start_game()
+	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	DirAccess.make_dir_recursive_absolute(live_out)
+	var dir := live_out.trim_suffix("/")
+	var start_ms := Time.get_ticks_msec()
+	var last_telem := -1.0
+	var next_shot := 0.0
+	var shot_i := 0
+	var held: Dictionary = {}
+	var firing := false
+	var manual_look := false
+	var frames: Array[String] = []
+	var log := FileAccess.open(dir + "/telemetry.txt", FileAccess.WRITE)
+	var peak_zeds := 0
+	var min_hp := 100.0
+	var stuck_t := 0.0
+	var last_pos := player.global_position
+	var events: Array[String] = []
+	var locked: Object = null
+	var switch_done := -1
+	var last_reload := -10.0
+	print("LIVEPLAY BEGIN round=", live_round, " seconds=", live_seconds, " out=", dir)
+	var set_key := func(code: int, want: bool) -> void:
+		var was: bool = held.get(code, false)
+		if was != want:
+			_live_key(code, want)
+			held[code] = want
+	while true:
+		await get_tree().process_frame
+		var el := float(Time.get_ticks_msec() - start_ms) / 1000.0
+		if el >= live_seconds or game_over_flag:
+			break
+		# --- 补给界面：真实按键做三选一 ---
+		if supply_open:
+			var pick := (live_round + wave) % 3 + 1
+			_choose_supply(pick - 1)
+			events.append("%.1fs supply pick %d (wave %d)" % [el, pick, wave])
+			await _live_shot("%s/shot_%02d_supply.png" % [dir, shot_i])
+			frames.append("shot_%02d_supply.png" % shot_i)
+			shot_i += 1
+			next_shot = el + 3.0
+			continue
+		# --- 锁定一个目标直到打死，避免多目标贴脸时每帧切换导致视角震荡 ---
+		if locked != null and (not is_instance_valid(locked) or locked.dead):
+			locked = null
+		var nearest := 1e9
+		var nearest_z: Object = null
+		for z in zeds:
+			if not is_instance_valid(z) or z.dead:
+				continue
+			var d0 := player.global_position.distance_to(z.global_position)
+			if d0 < nearest:
+				nearest = d0
+				nearest_z = z
+		if locked == null or (nearest_z != null and locked != null
+				and nearest + 4.0 < player.global_position.distance_to(locked.global_position)):
+			locked = nearest_z
+		var target: Object = locked
+		var best := 1e9
+		if target != null:
+			best = player.global_position.distance_to(target.global_position)
+		var crowd := 0
+		for z in zeds:
+			if is_instance_valid(z) and not z.dead and player.global_position.distance_to(z.global_position) < 14.0:
+				crowd += 1
+		# --- 鼠标瞄准（注入 MouseMotion，失败则直接驱动视角） ---
+		var dyaw := 0.0
+		var aim_y := 1.50
+		if target != null:
+			# 爬行者胶囊只有 0.9m 高，真人也得压低枪口；bot 按目标体型选瞄准点
+			aim_y = 0.60 if bool(target.get("crawl")) else 1.50
+			var aim_at := Vector3(target.global_position.x, aim_y, target.global_position.z)
+			var to: Vector3 = aim_at - player.cam.global_position
+			var want_yaw := atan2(-to.x, -to.z)
+			var hor := sqrt(to.x * to.x + to.z * to.z)
+			var want_pitch := atan2(to.y, hor)
+			dyaw = wrapf(want_yaw - player.yaw, -PI, PI)
+			var dp := clampf(want_pitch - player.pitch, -1.4, 1.4)
+			if not manual_look:
+				var y0: float = player.yaw
+				var mm := InputEventMouseMotion.new()
+				mm.relative = Vector2(-dyaw / 0.0021, -dp / 0.0021) * 0.55
+				mm.position = Vector2(800, 450)
+				player._unhandled_input(mm)
+				if absf(player.yaw - y0) < 0.00001 and absf(dyaw) > 0.01:
+					manual_look = true
+					events.append("%.1fs mouse motion injection unavailable -> direct look" % el)
+			if manual_look:
+				player.yaw += dyaw * 0.55
+				player.pitch = clampf(player.pitch + dp * 0.55, -1.42, 1.42)
+		# --- 开火：对准且目标在有效射程内才按住左键 ---
+		var want_fire := target != null and absf(dyaw) < 0.65 and best < 45.0
+		if want_fire != firing:
+			_live_mouse(MOUSE_BUTTON_LEFT, want_fire)
+			firing = want_fire
+		# --- 移动策略：第一局保守后退，第二局激进突进 ---
+		var aggressive := live_round == 2
+		set_key.call(KEY_W, aggressive and best > 9.0)
+		set_key.call(KEY_S, not aggressive and best < 6.0)
+		set_key.call(KEY_A, not aggressive and fmod(el, 6.0) < 2.0)
+		set_key.call(KEY_D, aggressive and fmod(el, 5.0) < 1.6)
+		set_key.call(KEY_SHIFT, aggressive and best > 14.0)
+		# --- 换弹 / 切枪 / ZED-TIME / 手电 ---
+		var wcur: Dictionary = player.WEAPONS[player.cur]
+		if float(wcur["reload"]) > 0.0 and player.ammo[player.cur] <= 3 and not player.reloading \
+				and el - last_reload > 1.0 and player.reserve[player.cur] > 0:
+			_live_key(KEY_R, true)
+			_live_key(KEY_R, false)
+			last_reload = el
+			events.append("%.1fs reload (ammo %d)" % [el, player.ammo[player.cur]])
+		if aggressive:
+			var beat := int(el / 9.0)
+			if beat > switch_done and beat > 0:
+				switch_done = beat
+				var slot := 1 + (beat % 2)
+				_live_key(KEY_1 + slot, true)
+				_live_key(KEY_1 + slot, false)
+				events.append("%.1fs switch weapon %d" % [el, slot + 1])
+		if zt_charge >= 100.0 and zt_active <= 0.0 and alive_zeds() >= 2 and zt_cooldown <= 0.0:
+			_live_key(KEY_E, true)
+			_live_key(KEY_E, false)
+			events.append("%.1fs ZED-TIME" % el)
+			await _live_shot("%s/shot_%02d_zt.png" % [dir, shot_i])
+			frames.append("shot_%02d_zt.png" % shot_i)
+			shot_i += 1
+		# --- 遥测 ---
+		min_hp = minf(min_hp, player.hp)
+		peak_zeds = maxi(peak_zeds, alive_zeds())
+		if el - last_telem >= 0.5:
+			last_telem = el
+			var line := "%.1f w%d hp%.0f ar%.0f am%d/%d k%d hs%d combo%d dosh%d q%d alive%d fps%d pos(%.1f,%.1f) near%.1f zt%.1f look%s" % [
+				el, wave, player.hp, player.armor, player.ammo[player.cur], player.reserve[player.cur],
+				kills, headshots, combo, dosh, queue.size(), alive_zeds(), Engine.get_frames_per_second(),
+				player.global_position.x, player.global_position.z, best,
+				zt_active, "manual" if manual_look else "input"] + " crowd%d wpn%d zch%.0f dmgx%.2f" % [
+				crowd, player.cur, zt_charge, damage_mul]
+			var dq := PhysicsRayQueryParameters3D.create(player.cam.global_position,
+				player.cam.global_position + (-player.cam.global_transform.basis.z) * 100.0, 28)
+			dq.collide_with_bodies = true
+			dq.collide_with_areas = true
+			var dr := get_world_3d().direct_space_state.intersect_ray(dq)
+			var dcol: Object = dr.get("collider")
+			var ray_pos: Vector3 = dr["position"] if dr.has("position") else Vector3.ZERO
+			var ray_layer: int = int(dcol.get("collision_layer")) if dcol is CollisionObject3D else -1
+			line += " ray=" + ("none" if dcol == null else
+				"%s/l%d/@%.1f" % [dcol.get_class(), ray_layer,
+					player.cam.global_position.distance_to(ray_pos)])
+			var dotv := -1.0
+			if target != null:
+				var av: Vector3 = (Vector3(target.global_position.x, aim_y,
+					target.global_position.z) - player.cam.global_position).normalized()
+				dotv = av.dot(-player.cam.global_transform.basis.z)
+			line += " dot=%.3f yaw=%.2f pit=%.2f" % [dotv, player.yaw, player.pitch]
+			if target != null:
+				var tpt: Vector3 = Vector3(target.global_position.x, aim_y, target.global_position.z)
+				var tq := PhysicsRayQueryParameters3D.create(player.cam.global_position, tpt, 28)
+				tq.collide_with_bodies = true
+				tq.collide_with_areas = true
+				var tr := get_world_3d().direct_space_state.intersect_ray(tq)
+				var tc: Object = tr.get("collider")
+				line += " tgt_ray=" + ("none" if tc == null else tc.get_class()) \
+					+ " tgt_l=" + str(int(target.get("collision_layer"))) \
+					+ " tgt_y=%.2f" % target.global_position.y \
+					+ " kind=" + str(target.get("kind")) \
+					+ " crawl=" + str(target.get("crawl"))
+			print("RAYDIAG ", line)
+			if log != null:
+				log.store_line("TELEM " + line)
+				log.flush()
+			if player.global_position.distance_to(last_pos) < 0.02:
+				stuck_t += 0.5
+			else:
+				stuck_t = 0.0
+			last_pos = player.global_position
+		if el >= next_shot:
+			var p := "%s/shot_%02d.png" % [dir, shot_i]
+			await _live_shot(p)
+			frames.append("shot_%02d.png" % shot_i)
+			shot_i += 1
+			next_shot = el + 6.0
+	for code in held:
+		if held[code]:
+			_live_key(code, false)
+	if firing:
+		_live_mouse(MOUSE_BUTTON_LEFT, false)
+	await get_tree().process_frame
+	await _live_shot("%s/shot_%02d_end.png" % [dir, shot_i])
+	frames.append("shot_%02d_end.png" % shot_i)
+	shot_i += 1
+	print("LIVEPLAY SUMMARY round=", live_round, " elapsed=", "%.1f" % (float(Time.get_ticks_msec() - start_ms) / 1000.0),
+		" wave=", wave, " kills=", kills, " headshots=", headshots, " dosh=", dosh,
+		" hp=", "%.0f" % player.hp, " minhp=", "%.0f" % min_hp, " armor=", "%.0f" % player.armor,
+		" peak_zeds=", peak_zeds, " stuck=", "%.1f" % stuck_t,
+		" game_over=", game_over_flag, " supply_open=", supply_open,
+		" damage_mul=", "%.2f" % damage_mul, " grade=", grade(), " frames=", frames.size())
+	for e in events:
+		print("LIVEPLAY EVENT ", e)
+		if log != null:
+			log.store_line("EVENT " + e)
+	if log != null:
+		log.close()
+	await _shutdown()
 
 func _playtest() -> void:
 	var r := [0, 0]

@@ -73,8 +73,8 @@ func _build_model() -> void:
 	root_vis.scale = Vector3(s, s, s) * MODEL_SCALE
 	skin_mat = _mat(def["tint"], 0.94)
 	skin_mat.rim_enabled = true
-	skin_mat.rim = 0.42
-	skin_mat.rim_tint = 0.72
+	skin_mat.rim = 0.28
+	skin_mat.rim_tint = 0.60
 	flash_mat = _mat(Color(1.0, 0.86, 0.82), 0.7)
 	flash_mat.emission_enabled = true
 	flash_mat.emission = Color(0.9, 0.5, 0.45)
@@ -83,7 +83,7 @@ func _build_model() -> void:
 	eye_mat.albedo_color = Color(1.0, 0.22, 0.10)
 	eye_mat.emission_enabled = true
 	eye_mat.emission = Color(1.0, 0.13, 0.05)
-	eye_mat.emission_energy_multiplier = 6.0
+	eye_mat.emission_energy_multiplier = 2.8
 
 	var ps: PackedScene = load("res://assets/characters/%s.glb" % str(def["model"]))
 	if ps != null:
@@ -184,8 +184,24 @@ func _physics_process(delta: float) -> void:
 		_play_clip("ZombieAttack")
 	else:
 		var sp := float(def["speed"])
+		# 远距离追击加速：玩家 4.9 m/s，Zed 若始终更慢就能无限风筝，波次没有压迫感
+		if d > 10.0:
+			sp *= 1.35
 		velocity.x = dir.x * sp
 		velocity.z = dir.z * sp
+		# 邻居分离：避免一群 Zed 挤在同一个障碍前叠成一坨
+		var sep := Vector2.ZERO
+		for o in main.zeds:
+			if o == self or not is_instance_valid(o) or o.dead:
+				continue
+			var v := Vector2(global_position.x - o.global_position.x,
+				global_position.z - o.global_position.z)
+			var dd := v.length()
+			var want := 0.42 * (float(def["scale"]) + float(o.def["scale"]))
+			if dd > 0.001 and dd < want:
+				sep += v / dd * (want - dd)
+		velocity.x += clampf(sep.x, -2.0, 2.0) * 3.0
+		velocity.z += clampf(sep.y, -2.0, 2.0) * 3.0
 		_play_clip(str(def["clip"]))
 	move_and_slide()
 	if d > 0.05:
@@ -208,7 +224,7 @@ func _physics_process(delta: float) -> void:
 				m.material_override = want
 	if eye_l != null:
 		var pulse := 0.9 + sin(phase * 3.0) * 0.1
-		eye_mat.emission_energy_multiplier = 6.0 * pulse
+		eye_mat.emission_energy_multiplier = 2.8 * pulse
 
 func hit(dmg: float, head: bool, point: Vector3) -> void:
 	if dead:

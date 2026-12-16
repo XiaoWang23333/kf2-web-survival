@@ -3,7 +3,7 @@ extends CharacterBody3D
 
 ## 三把武器与视图模型一一对应，均为 Poly Haven CC0 1k PBR glTF
 const WEAPONS := [
-	{"id": "rifle", "name": "7.62 SERVICE RIFLE", "model": "bolt_action_rifle_7_62",
+	{"id": "rifle", "name": "SERVICE RIFLE 7-62", "model": "bolt_action_rifle_7_62",
 		"dmg": 32.0, "head": 2.6, "rate": 6.4,
 		"auto": true, "mag": 20, "reserve": 180, "pellets": 1, "spread": 0.010,
 		"range": 100.0, "reload": 2.25, "recoil": 0.055, "voice": "shot"},
@@ -283,7 +283,7 @@ func _physics_process(delta: float) -> void:
 
 	rotation.y = yaw
 	cam.rotation.x = pitch + recoil_pitch
-	recoil_pitch = lerpf(recoil_pitch, 0.0, clampf(delta * 9.0, 0.0, 1.0))
+	recoil_pitch = lerpf(recoil_pitch, 0.0, clampf(delta * 13.0, 0.0, 1.0))
 	sway = sway.lerp(Vector2.ZERO, clampf(delta * 7.0, 0.0, 1.0))
 	var ads_k := 1.0 if ads else 0.0
 	gun_root.position = Vector3(lerpf(GUN_POS.x, GUN_ADS.x, ads_k) + sway.x + sin(bob) * 0.006,
@@ -309,7 +309,8 @@ func _physics_process(delta: float) -> void:
 	_update_tracers(delta)
 
 func _ray(from: Vector3, to: Vector3) -> Dictionary:
-	var q := PhysicsRayQueryParameters3D.create(from, to, 12)
+	# 4=Zed body, 8=Zed head, 16=掩体/墙体；12 会穿墙，改成 28
+	var q := PhysicsRayQueryParameters3D.create(from, to, 28)
 	q.collide_with_bodies = true
 	q.collide_with_areas = true
 	return get_world_3d().direct_space_state.intersect_ray(q)
@@ -323,8 +324,8 @@ func fire() -> void:
 	if int(w["reload"]) > 0:
 		ammo[cur] -= 1
 	var rec := float(w["recoil"])
-	recoil_pitch = clampf(recoil_pitch + rec * 0.13, 0.0, 0.32)
-	pitch = clampf(pitch + rec * 0.10, -1.42, 1.42)
+	# 后坐力只做可回落的视角抖动；不再永久累加 pitch（连发会把准星无限抬高）
+	recoil_pitch = clampf(recoil_pitch + rec * 0.06, 0.0, 0.14)
 	flash_light.light_energy = 5.5
 	flash_t = 0.045
 	main.play_sfx(str(w["voice"]))
@@ -356,6 +357,11 @@ func fire() -> void:
 				zed = (col as Area3D).get_parent()
 			elif col is CharacterBody3D and col.has_method("hit"):
 				zed = col
+				# 头部 Area3D 埋在身体胶囊内部，射线永远先撞 body；
+				# 用命中点高度补判爆头，恢复核心的处决反馈与 ZED-TIME 加速
+				var rel_y: float = res["position"].y - (col as Node3D).global_position.y
+				if rel_y > (0.62 if bool(zed.get("crawl")) else 1.45):
+					part = "head"
 		# point-blank fallback: the camera may be inside the zed's collision body
 		if zed == null:
 			var pb: Variant = main.point_blank_zed(origin, fwd)
