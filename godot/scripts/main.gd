@@ -30,12 +30,29 @@ var shot_mode := false
 var selftest_mode := false
 var shot_out := ""
 var playtest_mode := false
+var charprobe_mode := false
 var running: bool = false
 var menu_mode: String = "start"
 var hit_flash := 0.0
+var supply_open := false
+var supply_layer: CanvasLayer
+var supply_cards: Array[ColorRect] = []
+var damage_mul := 1.0
+var combo := 0
+var combo_t := 0.0
+var dmg_dir_label: Label
+var dmg_dir_t := 0.0
+
+const SUPPLY := [
+	{"title": "OVERPRESSURE / 高压弹", "desc": "全武器伤害 +18%\n追求爆头效率与 ZED-TIME", "col": Color(0.58, 0.15, 0.11)},
+	{"title": "PLATING / 装甲板", "desc": "护甲 +50（上限 150）\n正面硬扛精英波", "col": Color(0.12, 0.30, 0.48)},
+	{"title": "FIELD KIT / 野战补给", "desc": "弹药补满 · 生命 +35\nZED-TIME 蓄能 +30", "col": Color(0.16, 0.38, 0.20)},
+]
 
 var env: Environment
+var sky: Sky
 var world_env: WorldEnvironment
+var ground_mat: StandardMaterial3D
 var player: Node3D
 var font: Font
 var zeds: Array = []
@@ -78,23 +95,35 @@ func _ready() -> void:
 			selftest_mode = true
 		if a == "--playtest":
 			playtest_mode = true
+		if a == "--charprobe":
+			charprobe_mode = true
 	_setup_world()
 	_build_arena()
 	_build_player()
 	_build_hud()
 	_build_sfx()
 	_build_menu()
+	_build_supply()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var menu_shot := false
+	var supply_shot := false
 	for a in OS.get_cmdline_user_args():
 		if a == "--menu":
 			menu_shot = true
+		if a == "--supply":
+			supply_shot = true
 	if shot_mode and menu_shot:
 		_show_menu("start")
+	elif shot_mode and supply_shot:
+		menu_layer.visible = false
+		_show_supply()
+		hud.visible = false
 	elif shot_mode or selftest_mode or playtest_mode:
 		menu_layer.visible = false
 	if shot_mode:
-		if not menu_shot:
+		if charprobe_mode:
+			_char_probe()
+		elif not menu_shot:
 			_setup_cover()
 		hud.visible = false
 		for a in OS.get_cmdline_user_args():
@@ -133,20 +162,20 @@ func _process(delta: float) -> void:
 
 func _setup_world() -> void:
 	env = Environment.new()
-	var sky := Sky.new()
-	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.032, 0.042, 0.078)
-	sm.sky_horizon_color = Color(0.10, 0.095, 0.155)
-	sm.ground_bottom_color = Color(0.030, 0.033, 0.040)
-	sm.ground_horizon_color = Color(0.10, 0.075, 0.080)
-	sm.sun_angle_max = 12.0
-	sky.sky_material = sm
+	# Poly Haven CC0 夜景 HDRI：真实照片级天空 + 基于图像的环境光与反射
+	sky = Sky.new()
+	var pm := PanoramaSkyMaterial.new()
+	pm.panorama = load("res://assets/hdri/dresden_station_night_1k.hdr")
+	pm.energy_multiplier = 0.19
+	sky.sky_material = pm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
+	env.sky_rotation = Vector3(0, 1.15, 0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 1.35
+	env.ambient_light_sky_contribution = 1.0
+	env.ambient_light_energy = 0.78
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.36
+	env.tonemap_exposure = 1.02
 	env.tonemap_white = 1.7
 	env.glow_enabled = true
 	env.glow_intensity = 0.62
@@ -176,17 +205,29 @@ func _setup_world() -> void:
 	moon.shadow_enabled = true
 	add_child(moon)
 
-func _pbr(tex: String, normal: String, uv: Vector3, tint: Color, rough := 0.8, metal := 0.1) -> StandardMaterial3D:
+## Poly Haven 1k PBR 三件套：diff(albedo) / nor_gl(normal) / arm(AO+Rough+Metal)
+## arm 的三个通道分别接到 ao/roughness/metallic，比单张 diffuse 真实得多。
+func _pbr(id: String, uv: Vector3, tint := Color(1, 1, 1), rough_mul := 1.0,
+		metal_mul := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = load("res://assets/" + tex)
+	var base := "res://assets/textures/" + id
+	m.albedo_texture = load(base + "_diff.jpg")
 	m.albedo_color = tint
 	m.uv1_scale = uv
-	m.roughness = rough
-	m.metallic = metal
-	if normal != "":
-		m.normal_enabled = true
-		m.normal_texture = load("res://assets/" + normal)
-		m.normal_scale = 0.65
+	m.normal_enabled = true
+	m.normal_texture = load(base + "_nor_gl.jpg")
+	m.normal_scale = 0.85
+	var arm: Texture2D = load(base + "_arm.jpg")
+	m.ao_enabled = true
+	m.ao_texture = arm
+	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+	m.ao_light_affect = 0.85
+	m.roughness_texture = arm
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	m.roughness = rough_mul
+	m.metallic_texture = arm
+	m.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	m.metallic = metal_mul
 	return m
 
 func _box(pos: Vector3, size: Vector3, mat: Material, solid := true) -> MeshInstance3D:
@@ -210,8 +251,9 @@ func _box(pos: Vector3, size: Vector3, mat: Material, solid := true) -> MeshInst
 		add_child(sb)
 	return mi
 
-func _place(name: String, pos: Vector3, rot: float, scl: float, mat: Material = null) -> Node3D:
-	var ps: PackedScene = load("res://assets/" + name + ".glb")
+## Poly Haven glTF 自带完整 PBR 贴图，不再需要材质覆盖。
+func _place(id: String, pos: Vector3, rot: float, scl: float) -> Node3D:
+	var ps: PackedScene = load("res://assets/models/%s/%s.gltf" % [id, id])
 	if ps == null:
 		return null
 	var n := ps.instantiate() as Node3D
@@ -219,11 +261,8 @@ func _place(name: String, pos: Vector3, rot: float, scl: float, mat: Material = 
 	n.rotation.y = rot
 	n.scale = Vector3.ONE * scl
 	add_child(n)
-	# these GLBs ship without embedded textures; give them a real PBR surface
-	if mat != null:
-		for mi in n.find_children("*", "MeshInstance3D", true, false):
-			(mi as MeshInstance3D).material_override = mat
-			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	return n
 
 func _light(pos: Vector3, col: Color, energy: float, rng_: float) -> OmniLight3D:
@@ -237,8 +276,8 @@ func _light(pos: Vector3, col: Color, energy: float, rng_: float) -> OmniLight3D
 	return l
 
 func _build_arena() -> void:
-	var ground_mat := _pbr("concrete_diff.jpg", "concrete_nor.jpg", Vector3(24, 24, 1),
-		Color(0.46, 0.48, 0.52), 0.32, 0.22)
+	ground_mat = _pbr("asphalt_01", Vector3(16, 16, 1),
+		Color(0.58, 0.60, 0.64), 0.62, 0.35)
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(ARENA * 2.0, ARENA * 2.0)
 	var floor_mi := MeshInstance3D.new()
@@ -255,15 +294,16 @@ func _build_arena() -> void:
 	sb.add_child(cs)
 	add_child(sb)
 
-	var wall_mat := _pbr("wall_diff.jpg", "", Vector3(7, 2.2, 1), Color(0.52, 0.50, 0.50), 0.88)
-	var rust_mat := _pbr("rust_diff.jpg", "", Vector3(3, 2, 1), Color(0.64, 0.52, 0.44), 0.72, 0.35)
-	var metal_mat := _pbr("metal_diff.jpg", "metal_nor.jpg", Vector3(2, 2, 1), Color(0.48, 0.51, 0.55), 0.42, 0.72)
+	var wall_mat := _pbr("concrete_block_wall", Vector3(7, 2.2, 1), Color(0.64, 0.64, 0.66))
+	var rust_mat := _pbr("rusty_metal_02", Vector3(3, 2, 1), Color(0.86, 0.78, 0.72))
+	var metal_mat := _pbr("metal_plate", Vector3(2, 2, 1), Color(0.78, 0.82, 0.88))
+	var plat_mat := _pbr("dirty_concrete", Vector3(4, 3, 1), Color(0.72, 0.72, 0.74))
 	var H := 7.0
 	for side in [-1.0, 1.0]:
 		_box(Vector3(0, H / 2.0, side * ARENA), Vector3(ARENA * 2.0, H, 0.8), wall_mat)
 		_box(Vector3(side * ARENA, H / 2.0, 0), Vector3(0.8, H, ARENA * 2.0), wall_mat)
 	# 中央下沉平台 + 排水沟，形成可辨识的战场中心
-	_box(Vector3(0, 0.06, -6), Vector3(13, 0.12, 11), rust_mat, false)
+	_box(Vector3(0, 0.06, -6), Vector3(13, 0.12, 11), plat_mat, false)
 	# 掩体与工业结构
 	for p in [Vector3(-9, 0, -13), Vector3(9, 0, -13), Vector3(-13, 0, 2),
 			Vector3(13, 0, 2), Vector3(-6, 0, 15), Vector3(6, 0, 15)]:
@@ -273,46 +313,48 @@ func _build_arena() -> void:
 		_box(Vector3(x, 3.6, -24), Vector3(2.2, 7.2, 2.2), wall_mat)
 		_box(Vector3(x, 6.8, -18), Vector3(1.0, 0.7, 13.0), metal_mat)
 
-	# 现成 GLB 道具：柱子、基座、火盆、火把、桶、箱子
-	var stone_mat := _pbr("concrete_diff.jpg", "concrete_nor.jpg", Vector3(1.2, 1.2, 1),
-		Color(0.60, 0.58, 0.60), 0.86)
-	var prop_mat := _pbr("rust_diff.jpg", "", Vector3(1.0, 1.0, 1),
-		Color(0.70, 0.62, 0.54), 0.68, 0.28)
-	var iron_mat := _pbr("metal_diff.jpg", "metal_nor.jpg", Vector3(0.9, 0.9, 1),
-		Color(0.46, 0.48, 0.52), 0.38, 0.78)
+	# Poly Haven CC0 模型：全部自带 PBR 贴图，替换原来无贴图的解包 GLB
+	for p in [[-6.5, -9.0, 0.3], [6.7, -9.4, -0.4], [-4.0, 7.5, 0.8], [4.6, 8.2, -0.2],
+			[-15.0, -13.0, 0.5], [15.0, -13.0, -0.6], [-21.0, 4.0, 0.2], [21.0, -4.0, 0.9]]:
+		_place("Barrel_01", Vector3(p[0], 0, p[1]), p[2], 1.4)
+	for p in [[-11.0, -3.0, 0.4], [11.4, -3.6, -0.3], [-8.0, 18.0, 0.7], [8.0, 18.0, -0.5],
+			[-19.0, -18.0, 0.2], [19.0, -18.0, -0.4]]:
+		_place("wooden_military_crate", Vector3(p[0], 0, p[1]), p[2], 1.3)
+	for p in [[-9.0, -16.0, 0.0], [9.0, -16.0, 0.0], [-16.0, 10.0, PI / 2.0], [16.0, 10.0, PI / 2.0]]:
+		_place("concrete_road_barrier", Vector3(p[0], 0, p[1]), p[2], 1.0)
+	for p in [[-23.0, -8.0, 0.3], [23.0, -8.0, -0.5], [-23.0, 14.0, 0.8], [23.0, 14.0, 0.1]]:
+		_place("propane_tank", Vector3(p[0], 0, p[1]), p[2], 2.4)
+	_place("ammo_box", Vector3(-2.6, 0.0, -9.0), 0.2, 4.5)
+	_place("ammo_box", Vector3(2.8, 0.0, -9.0), -0.3, 4.5)
+	_place("medical_box", Vector3(-3.2, 0.0, 3.4), 0.4, 2.6)
+	_place("medical_box", Vector3(3.4, 0.0, 3.6), -0.2, 2.6)
+	# 工业吊灯：模型从原点向下垂，挂在 6.2m 高处
+	for lp in [Vector3(-12, 6.2, -12), Vector3(12, 6.2, -12), Vector3(0, 6.2, 6),
+			Vector3(-18, 6.2, 12), Vector3(18, 6.2, 12)]:
+		_place("hanging_industrial_lamp", lp, 0.0, 1.5)
+		_light(lp + Vector3(0, -2.0, 0), Color(1.0, 0.78, 0.52), 5.0, 14.0)
+	# 墙面管道组，只放两处避免 106 mesh 的组被大规模实例化
+	_place("modular_pipes", Vector3(-30.0, 0.6, -10.0), PI / 2.0, 1.4)
+	_place("modular_pipes", Vector3(30.0, 0.6, 8.0), -PI / 2.0, 1.4)
+
 	var ember_mat := StandardMaterial3D.new()
 	ember_mat.albedo_color = Color(0.55, 0.20, 0.08)
 	ember_mat.emission_enabled = true
 	ember_mat.emission = Color(1.0, 0.34, 0.08)
 	ember_mat.emission_energy_multiplier = 2.2
 	ember_mat.roughness = 0.75
-	_place("BLD_Pillar", Vector3(-19, 0, -18), 0.0, 0.85, stone_mat)
-	_place("BLD_Pillar", Vector3(19, 0, -18), 0.0, 0.85, stone_mat)
-	_place("DEC_Pedestal", Vector3(0, 0, -21), 0.0, 1.0, stone_mat)
-	var prop_spots := [
-		[-6.5, -9.0, "PROP_Barrel", 1.0], [6.7, -9.4, "PROP_Barrel", 1.0],
-		[-11.0, -3.0, "PROP_Crate", 1.35], [11.4, -3.6, "PROP_Crate", 1.35],
-		[-4.0, 7.5, "PROP_Chest", 1.0], [4.6, 8.2, "PROP_Barrel", 1.0],
-		[-15.0, -13.0, "PROP_Crate", 1.4], [15.0, -13.0, "PROP_Chest", 1.0],
-		[-8.0, 18.0, "BLD_SharPillar", 1.1], [8.0, 18.0, "BLD_SharPillar", 1.1],
-	]
-	for s in prop_spots:
-		_place(s[2], Vector3(s[0], 0, s[1]), randf_range(-0.4, 0.4), s[3], prop_mat)
 	var glow_mesh := SphereMesh.new()
 	glow_mesh.radius = 0.28
 	glow_mesh.height = 0.56
 	for fb in [Vector3(-13, 0, -20), Vector3(13, 0, -20), Vector3(-9, 0, 6), Vector3(9, 0, 6)]:
-		_place("LTS_Firebowl", fb, 0.0, 0.42, iron_mat)
+		_place("Barrel_01", fb, 0.0, 1.4)
 		var gm := MeshInstance3D.new()
 		gm.mesh = glow_mesh
 		gm.material_override = ember_mat
-		gm.position = fb + Vector3(0, 2.0, 0)
+		gm.position = fb + Vector3(0, 1.32, 0)
 		add_child(gm)
-		fire_lights.append(_light(fb + Vector3(0, 2.4, 0), Color(1.0, 0.46, 0.16), 9.5, 20.0))
-		_light(fb + Vector3(0, 2.1, 0), Color(1.0, 0.30, 0.08), 3.0, 6.0)
-	for tp in [Vector3(-24, 0, -6), Vector3(24, 0, -6), Vector3(-24, 0, 12), Vector3(24, 0, 12)]:
-		_place("LTS_Torch", tp, 0.0, 1.0, iron_mat)
-		_light(tp + Vector3(0, 2.0, 0), Color(1.0, 0.55, 0.22), 3.4, 11.0)
+		fire_lights.append(_light(fb + Vector3(0, 1.7, 0), Color(1.0, 0.46, 0.16), 9.5, 20.0))
+		_light(fb + Vector3(0, 1.4, 0), Color(1.0, 0.30, 0.08), 3.0, 6.0)
 
 	# 红色警报灯 + 贴地红色光池：波次氛围核心
 	for ap in [Vector3(0, 5.4, -26), Vector3(-17, 5.0, 4), Vector3(17, 5.0, 4)]:
@@ -334,8 +376,8 @@ func _build_arena() -> void:
 		add_child(bulb)
 	# 湿地面：几摊不规则的低粗糙度水迹，接住火盆与警报灯的反射
 	var wet := StandardMaterial3D.new()
-	wet.albedo_color = Color(0.16, 0.19, 0.23, 0.48)
-	wet.roughness = 0.24
+	wet.albedo_color = Color(0.18, 0.21, 0.26, 0.20)
+	wet.roughness = 0.16
 	wet.metallic = 0.35
 	wet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var puddle_mesh := SphereMesh.new()
@@ -381,7 +423,7 @@ func _build_rain() -> void:
 func _pulse_lights() -> void:
 	var v := 1.0 if shot_mode else (sin(t * 2.3) + 1.0) * 0.5
 	for l in alarm_lights:
-		l.light_energy = 1.8 + v * 2.2
+		l.light_energy = 3.0 + v * 3.4
 	for l in fire_lights:
 		l.light_energy = 9.0 + sin(t * 8.0 + l.position.x) * 1.2
 
@@ -404,7 +446,7 @@ func _lbl(parent: Node, txt: String, size: int, col: Color, pos: Vector2, anchor
 	return l
 
 func _build_hud() -> void:
-	font = load("res://assets/fonts/simhei.ttf") as Font
+	font = load("res://assets/fonts/ZCOOLQingKeHuangYou-Regular.ttf") as Font
 	hud = CanvasLayer.new()
 	add_child(hud)
 	var vp := Vector2(1600, 900)
@@ -442,7 +484,7 @@ func _build_hud() -> void:
 	armor_bar = ProgressBar.new()
 	armor_bar.position = Vector2(44, 866)
 	armor_bar.size = Vector2(220, 8)
-	armor_bar.max_value = 100
+	armor_bar.max_value = 150
 	armor_bar.value = 75
 	armor_bar.show_percentage = false
 	var abg := StyleBoxFlat.new()
@@ -454,7 +496,7 @@ func _build_hud() -> void:
 	hud.add_child(armor_bar)
 
 	# 右下：武器 / 弹药
-	wpn_label = _lbl(hud, "AK-12 ASSAULT RIFLE", 18, Color(0.86, 0.89, 0.92), Vector2(1190, 790))
+	wpn_label = _lbl(hud, "7.62 SERVICE RIFLE", 18, Color(0.86, 0.89, 0.92), Vector2(1190, 790))
 	wpn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	wpn_label.size = Vector2(366, 30)
 	wpn_label.position = Vector2(1190, 790)
@@ -504,6 +546,10 @@ func _build_hud() -> void:
 	killfeed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	killfeed.size = Vector2(400, 30)
 	killfeed.position = Vector2(1150, 100)
+	dmg_dir_label = _lbl(hud, "", 22, Color(1.0, 0.42, 0.30), Vector2(600, 392))
+	dmg_dir_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	dmg_dir_label.size = Vector2(400, 36)
+	dmg_dir_label.position = Vector2(600, 392)
 	hint_label = _lbl(hud, "WASD 移动 · 鼠标瞄准/开火 · 右键机瞄 · Shift 冲刺 · Space 跳 · E 释放 ZED-TIME · ESC 暂停",
 		14, Color(0.64, 0.68, 0.72), Vector2(400, 856))
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -540,6 +586,81 @@ func _build_menu() -> void:
 	menu_prompt.size = Vector2(1000, 50)
 	menu_prompt.position = Vector2(300, 610)
 
+func _build_supply() -> void:
+	supply_layer = CanvasLayer.new()
+	supply_layer.layer = 15
+	supply_layer.visible = false
+	add_child(supply_layer)
+	var shade := ColorRect.new()
+	shade.color = Color(0.01, 0.015, 0.025, 0.76)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	supply_layer.add_child(shade)
+	var title := _lbl(supply_layer, "WAVE CLEAR  ·  选择一项强化", 40,
+		Color(1.0, 0.88, 0.70), Vector2(300, 190))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.size = Vector2(1000, 70)
+	title.position = Vector2(300, 190)
+	for i in range(SUPPLY.size()):
+		var c: Dictionary = SUPPLY[i]
+		var x := 130.0 + i * 460.0
+		var card := ColorRect.new()
+		card.color = c["col"]
+		card.color.a = 0.88
+		card.position = Vector2(x, 330)
+		card.size = Vector2(420, 300)
+		supply_layer.add_child(card)
+		supply_cards.append(card)
+		var num := _lbl(card, str(i + 1), 54, Color(1, 1, 1, 0.85), Vector2(24, 18))
+		var head := _lbl(card, str(c["title"]), 24, Color(1, 1, 1), Vector2(24, 96))
+		head.size = Vector2(372, 60)
+		var body := _lbl(card, str(c["desc"]), 17, Color(0.92, 0.93, 0.94), Vector2(24, 170))
+		body.size = Vector2(372, 100)
+	var tip := _lbl(supply_layer, "按 1 / 2 / 3 或点击卡片选择 · 下一波即将开始", 18,
+		Color(0.70, 0.74, 0.78), Vector2(300, 690))
+	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tip.size = Vector2(1000, 40)
+	tip.position = Vector2(300, 690)
+
+func _show_supply() -> void:
+	supply_open = true
+	supply_layer.visible = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	show_banner("WAVE %d CLEAR" % wave, 2.0)
+	play_sfx("zt")
+
+func _choose_supply(i: int) -> void:
+	if not supply_open:
+		return
+	supply_open = false
+	supply_layer.visible = false
+	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	match i:
+		0:
+			damage_mul += 0.18
+			feed("已装配高压弹 · 伤害 x%.2f" % damage_mul)
+		1:
+			player.armor = minf(150.0, player.armor + 50.0)
+			feed("装甲板已安装 · ARMOR %d" % int(player.armor))
+		_:
+			player.refill()
+			player.heal(35.0)
+			zt_charge = minf(100.0, zt_charge + 30.0)
+			feed("野战补给已领取 · 弹药与生命补满")
+	play_sfx("switch")
+	trader_timer = 2.4
+
+func grade() -> String:
+	var score: float = float(wave) * 12.0 + float(kills) * 1.6 + float(headshots) * 2.4 \
+		+ float(player.hp) * 0.22 + float(player.armor) * 0.12
+	if score >= 240.0:
+		return "S"
+	elif score >= 170.0:
+		return "A"
+	elif score >= 100.0:
+		return "B"
+	return "C"
+
 func _show_menu(mode: String) -> void:
 	menu_mode = mode
 	running = false
@@ -555,9 +676,15 @@ func _show_menu(mode: String) -> void:
 		menu_text.text = "战斗已暂停\n\nWASD 移动 · 鼠标瞄准 / 开火 · 右键机瞄 · R 换弹\n1 / 2 / 3 或滚轮换枪 · Shift 冲刺 · Space 跳 · F 手电 · E ZED-TIME"
 		menu_prompt.text = "点击画面或按 ESC 继续"
 	else:
-		menu_title.text = "你倒下了"
-		menu_text.text = "存活 %d 波   ·   击杀 %d   ·   爆头 %d   ·   DOSH %d\n\n按 R 重新开始" % [wave, kills, headshots, dosh]
+		menu_title.text = "评级 %s" % grade()
+		menu_text.text = "存活 %d 波   ·   击杀 %d   ·   爆头 %d   ·   DOSH %d\n伤害强化 x%.2f   ·   最终生命 %d\n\n按 R 重新开始" % [wave, kills, headshots, dosh, damage_mul, int(player.hp)]
 		menu_prompt.text = "点击画面或按 R 重开"
+	if mode != "pause":
+		supply_open = false
+		if supply_layer != null:
+			supply_layer.visible = false
+	elif supply_layer != null:
+		supply_layer.visible = supply_open
 
 func _resume() -> void:
 	menu_layer.visible = false
@@ -574,6 +701,27 @@ func restart() -> void:
 
 func _input(event: InputEvent) -> void:
 	if shot_mode or selftest_mode:
+		return
+	if supply_open:
+		if event is InputEventKey and event.pressed and not event.echo:
+			var sk := event as InputEventKey
+			if sk.physical_keycode == KEY_ESCAPE:
+				_show_menu("pause")
+				get_viewport().set_input_as_handled()
+				return
+			if sk.physical_keycode == KEY_1:
+				_choose_supply(0)
+			elif sk.physical_keycode == KEY_2:
+				_choose_supply(1)
+			elif sk.physical_keycode == KEY_3:
+				_choose_supply(2)
+		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+			var mp: Vector2 = (event as InputEventMouseButton).position
+			for i in range(supply_cards.size()):
+				if Rect2(supply_cards[i].position, supply_cards[i].size).has_point(mp):
+					_choose_supply(i)
+					break
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := event as InputEventKey
@@ -629,6 +777,15 @@ func _update_hud() -> void:
 	if killfeed.text != "" and t > killfeed.get_meta("until", 0.0):
 		killfeed.text = ""
 	zt_overlay.color.a = lerpf(zt_overlay.color.a, 0.16 if zt_active > 0.0 else 0.0, 0.12)
+	if combo_t > 0.0:
+		combo_t -= 0.016
+		if combo_t <= 0.0:
+			combo = 0
+	if dmg_dir_label != null and dmg_dir_t > 0.0:
+		dmg_dir_t -= 0.016
+		dmg_dir_label.modulate.a = clampf(dmg_dir_t * 1.6, 0.0, 1.0)
+		if dmg_dir_t <= 0.0:
+			dmg_dir_label.text = ""
 
 func show_banner(txt: String, dur := 2.6) -> void:
 	banner.text = txt
@@ -720,6 +877,10 @@ func _wave_list(n: int) -> Array[String]:
 			q.append("bloat" if r < 0.18 else ("gorefast" if r < 0.48 else "clot"))
 		else:
 			q.append("scrake" if r < 0.14 else ("bloat" if r < 0.34 else ("gorefast" if r < 0.66 else "clot")))
+	# 每 5 波一个精英节点：固定两只 Scrake 作为波次高潮
+	if n % 5 == 0:
+		q.append("scrake")
+		q.append("scrake")
 	return q
 
 func _start_wave(n: int) -> void:
@@ -727,7 +888,10 @@ func _start_wave(n: int) -> void:
 	queue = _wave_list(n)
 	spawn_timer = 0.0
 	wave_active = true
-	show_banner("WAVE %d  ·  ZED 潮来袭" % n)
+	if n % 5 == 0:
+		show_banner("ELITE WAVE %d  ·  重型目标出现" % n, 3.4)
+	else:
+		show_banner("WAVE %d  ·  ZED 潮来袭" % n)
 	play_sfx("zt")
 
 func _spawn_one() -> void:
@@ -758,11 +922,11 @@ func _update_wave(rt: float) -> void:
 			spawn_timer = randf_range(0.45, 1.15)
 		if queue.is_empty() and alive_zeds() == 0:
 			wave_active = false
-			trader_timer = 5.0
-			show_banner("WAVE %d CLEAR · 补给中" % wave, 3.0)
-			feed("补给站开启 · 弹药与护甲已补满")
-			player.refill()
+			trader_timer = 0.0
 			dosh += 60 + wave * 20
+			_show_supply()
+	elif supply_open:
+		pass   # 等玩家做补给决策，波次不推进
 	elif trader_timer > 0.0:
 		trader_timer -= rt
 		if trader_timer <= 0.0:
@@ -801,7 +965,7 @@ func point_blank_zed(origin: Vector3, fwd: Vector3) -> Variant:
 	return {"zed": best, "point": best_p}
 
 func zt_damage_mul() -> float:
-	return 1.35 if zt_active > 0.0 else 1.0
+	return (1.35 if zt_active > 0.0 else 1.0) * damage_mul
 
 func on_hit(head: bool) -> void:
 	hit_flash = 1.0
@@ -837,9 +1001,17 @@ func _end_zed_time() -> void:
 
 func on_zed_killed(z, head: bool) -> void:
 	kills += 1
+	if combo_t > 0.0:
+		combo += 1
+	else:
+		combo = 1
+	combo_t = 2.4
 	var d: int = int(z.def["dosh"])
 	dosh += d
-	feed("+%d DOSH · %s" % [d, str(z.kind).to_upper()])
+	var txt := "+%d DOSH · %s" % [d, str(z.kind).to_upper()]
+	if combo >= 3:
+		txt = "x%d CHAIN  ·  " % combo + txt
+	feed(txt)
 	play_sfx("kill")
 
 func fx_blood(point: Vector3, head: bool) -> void:
@@ -882,7 +1054,15 @@ func hurt_player(amount: float, from: Vector3) -> void:
 func on_player_hurt(from: Vector3) -> void:
 	damage_rect.color.a = 0.28
 	play_sfx("hurt")
-	feed("受到攻击 / UNDER ATTACK")
+	# 把世界坐标的来袭方向换算到玩家本地坐标，给出可读的方位提示
+	if dmg_dir_label != null:
+		var rel: Vector3 = from - player.global_position
+		var local: Vector3 = (player.global_transform.basis.inverse() * rel).normalized()
+		var side := "右侧来袭" if local.x > 0.0 else "左侧来袭"
+		var front := "后方来袭" if local.z > 0.0 else "正面来袭"
+		dmg_dir_label.text = "受击 · " + (side if absf(local.x) > absf(local.z) else front)
+		dmg_dir_t = 1.1
+		dmg_dir_label.modulate.a = 1.0
 
 func game_over() -> void:
 	if game_over_flag:
@@ -902,7 +1082,7 @@ func _setup_cover() -> void:
 	player.pitch = -0.035
 	player.rotation.y = 0.0
 	player.cam.rotation.x = -0.035
-	player.gun_root.position = Vector3(0.44, -0.38, -0.98)
+	player.gun_root.position = Vector3(0.38, -0.33, -0.88)
 	var layout := [
 		["clot", Vector3(-2.4, 0.1, 2.0), 0.0],
 		["gorefast", Vector3(2.8, 0.1, 0.2), -0.2],
@@ -920,6 +1100,38 @@ func _setup_cover() -> void:
 		z.setup(e[0], self, player)
 		z.root_vis.rotation.y = e[2]
 		zeds.append(z)
+
+func _char_probe() -> void:
+	# 资源定标诊断：三个候选角色模型 + 1.8m 参考柱，确认缩放与朝向
+	player.position = Vector3(0, 0.2, 12)
+	player.yaw = 0.0
+	player.pitch = -0.02
+	player.gun_root.visible = false
+	var setups := [["Zombie", 0.25], ["ZombieSmooth", 0.25], ["ZombiePolyPizza", 1.0]]
+	for i in range(setups.size()):
+		var id: String = setups[i][0]
+		var sc: float = setups[i][1]
+		var ps: PackedScene = load("res://assets/characters/%s.glb" % id)
+		var n := ps.instantiate() as Node3D
+		n.position = Vector3(-5.0 + i * 5.0, 0, 5.0)
+		n.scale = Vector3.ONE * sc
+		add_child(n)
+		for ap in n.find_children("*", "AnimationPlayer", true, false):
+			var p := ap as AnimationPlayer
+			var clip := ""
+			for a in p.get_animation_list():
+				if a.ends_with("Idle") or a == "ZombieIdle":
+					clip = a
+					break
+			if clip != "":
+				p.play(clip)
+		var ref := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.15, 1.8, 0.15)
+		ref.mesh = bm
+		ref.position = Vector3(-5.0 + i * 5.0 + 1.2, 0.9, 5.0)
+		add_child(ref)
+		print("CHARPROBE ", id, " scale=", sc)
 
 func _capture() -> void:
 	if shot_out == "":
@@ -986,6 +1198,32 @@ func _playtest() -> void:
 	_resume()
 	check.call("resume restores game", running and not menu_layer.visible)
 	check.call("hard separation helper", z.flat_dist() >= 1.20 or z.dead)
+	# 制作人循环：精英波 / 三选一补给 / 方位与连杀反馈 / 评级
+	var elite := _wave_list(5)
+	var scrakes := 0
+	for k in elite:
+		if k == "scrake":
+			scrakes += 1
+	check.call("elite wave adds heavies", scrakes >= 2)
+	_show_supply()
+	check.call("supply panel opens", supply_open and supply_layer.visible)
+	var dm0 := damage_mul
+	_choose_supply(0)
+	check.call("supply upgrades damage", not supply_open and damage_mul > dm0
+		and trader_timer > 0.0 and zt_damage_mul() > 1.0)
+	_show_supply()
+	var ar0: float = player.armor
+	_choose_supply(1)
+	check.call("supply upgrades armor", player.armor > ar0)
+	_show_supply()
+	_choose_supply(2)
+	check.call("supply refills kit", player.ammo[0] == 20 and zt_charge > 0.0)
+	on_player_hurt(player.global_position + Vector3(4, 0, 0))
+	check.call("damage direction hint", dmg_dir_label.text != "" and dmg_dir_t > 0.0)
+	on_zed_killed(z, false)
+	on_zed_killed(z, false)
+	check.call("kill chain counter", combo >= 2)
+	check.call("grade is a letter", ["S", "A", "B", "C"].has(grade()))
 	game_over()
 	check.call("game over shows result", menu_mode == "over" and not running)
 	check.call("restart callable", has_method("restart"))
@@ -1006,9 +1244,17 @@ func _selftest() -> void:
 	check.call("world environment", world_env != null and env.fog_enabled)
 	check.call("player + camera", player != null and player.cam != null)
 	check.call("hud built", hud != null and hp_label != null)
-	check.call("assets loaded", _place("PROP_Barrel", Vector3(0, -50, 0), 0, 1) != null)
+	check.call("poly haven model loaded", _place("Barrel_01", Vector3(0, -50, 0), 0, 1) != null)
+	check.call("poly haven hdri sky", env.background_mode == Environment.BG_SKY
+		and (sky.sky_material as PanoramaSkyMaterial).panorama != null)
+	check.call("pbr arm channels", ground_mat.roughness_texture != null
+		and ground_mat.ao_texture != null and ground_mat.metallic_texture != null)
 	check.call("fonts loaded", font != null)
 	check.call("menu built", menu_layer != null and menu_title != null)
+	check.call("supply ui built", supply_layer != null and supply_cards.size() == 3
+		and not supply_layer.visible)
+	check.call("cc0 weapon models", player.gun_models.size() == 3
+		and player.gun_models[0].get_child_count() > 0)
 	check.call("running gate on menu", not running)
 	check.call("restart callable", has_method("restart"))
 	check.call("3 weapon viewmodels", player.gun_models.size() == 3)
@@ -1019,11 +1265,9 @@ func _selftest() -> void:
 	check.call("zed spawned", alive_zeds() == 1)
 	var z = zeds[zeds.size() - 1]
 	check.call("zed has head area", z.head_area != null)
-	check.call("zed arm pivots", z.arm_l != null and z.arm_r != null)
-	check.call("zed leg pivots", z.leg_l != null and z.leg_r != null)
-	# 按具名支点检查细节，避免波次随机出 crawler 时部件总数不同导致偶发失败
-	check.call("zed model detail", z.arm_l.get_child_count() >= 3
-		and z.head_vis.get_child_count() >= 5)
+	check.call("cc0 character model", z.char_model != null and z.char_meshes.size() > 0)
+	check.call("zed skeletal animation", z.anim != null and z.cur_clip != "")
+	check.call("zed glowing eyes", z.eye_l != null and z.eye_r != null)
 	var before: float = z.hp
 	z.hit(20.0, false, z.global_position + Vector3(0, 1, 0))
 	check.call("zed takes damage", z.hp < before)
@@ -1044,6 +1288,8 @@ func _selftest() -> void:
 	on_hit(false)
 	check.call("hit marker fires", hit_flash > 0.0)
 	check.call("sfx built", sfx.size() >= 6)
+	check.call("grade is a letter", ["S", "A", "B", "C"].has(grade()))
+	check.call("damage direction label", dmg_dir_label != null)
 	print("SELFTEST RESULT ok=", r[0], " fail=", r[1])
 	await _shutdown()
 

@@ -1,0 +1,184 @@
+{
+ "license": "CC0 1.0 Universal (public domain) - https://polyhaven.com/license",
+ "textures": {
+  "asphalt_01": {
+   "id": "asphalt_01",
+   "files": [
+    "asphalt_01_diff.jpg",
+    "asphalt_01_nor_gl.jpg",
+    "asphalt_01_arm.jpg"
+   ]
+  },
+  "concrete_block_wall": {
+   "id": "concrete_block_wall",
+   "files": [
+    "concrete_block_wall_diff.jpg",
+    "concrete_block_wall_nor_gl.jpg",
+    "concrete_block_wall_arm.jpg"
+   ]
+  },
+  "rusty_metal_02": {
+   "id": "rusty_metal_02",
+   "files": [
+    "rusty_metal_02_diff.jpg",
+    "rusty_metal_02_nor_gl.jpg",
+    "rusty_metal_02_arm.jpg"
+   ]
+  },
+  "metal_plate": {
+   "id": "metal_plate",
+   "files": [
+    "metal_plate_diff.jpg",
+    "metal_plate_nor_gl.jpg",
+    "metal_plate_arm.jpg"
+   ]
+  },
+  "dirty_concrete": {
+   "id": "dirty_concrete",
+   "files": [
+    "dirty_concrete_diff.jpg",
+    "dirty_concrete_nor_gl.jpg",
+    "dirty_concrete_arm.jpg"
+   ]
+  }
+ },
+ "hdris": {
+  "dresden_station_night": "dresden_station_night_1k.hdr"
+ },
+ "models": {
+  "Barrel_01": {
+   "id": "Barrel_01",
+   "gltf": "Barrel_01.gltf",
+   "files": [
+    "Barrel_01.bin",
+    "textures/Barrel_01_explosive_diff_1k.jpg",
+    "textures/Barrel_01_explosive_nor_gl_1k.jpg",
+    "textures/Barrel_01_explosive_arm_1k.jpg"
+   ]
+  },
+  "wooden_military_crate": {
+   "id": "wooden_military_crate",
+   "gltf": "wooden_military_crate.gltf",
+   "files": [
+    "textures/wooden_military_crate_nor_gl_1k.jpg",
+    "textures/wooden_military_crate_diff_1k.jpg",
+    "textures/wooden_military_crate_arm_1k.jpg",
+    "wooden_military_crate.bin"
+   ]
+  },
+  "hanging_industrial_lamp": {
+   "id": "hanging_industrial_lamp",
+   "gltf": "hanging_industrial_lamp.gltf",
+   "files": [
+    "textures/hanging_industrial_lamp_emissive_1k.jpg",
+    "textures/hanging_industrial_lamp_nor_gl_1k.jpg",
+    "textures/hanging_industrial_lamp_diff_1k.jpg",
+    "textures/hanging_industrial_lamp_arm_1k.jpg",
+    "textures/hanging_industrial_lamp_glass_nor_gl_1k.jpg",
+    "hanging_industrial_lamp.bin"
+   ]
+  },
+  "modular_pipes": {
+   "id": "modular_pipes",
+   "gltf": "modular_pipes.gltf",
+   "files": [
+    "textures/modular_pipes_metal_nor_gl_1k.jpg",
+    "textures/modular_pipes_metal_diff_1k.jpg",
+    "textures/modular_pipes_metal_arm_1k.jpg",
+    "textures/modular_pipes_pvc_nor_gl_1k.jpg",
+    "textures/modular_pipes_pvc_diff_1k.jpg",
+    "textures/modular_pipes_pvc_arm_1k.jpg",
+    "modular_pipes.bin"
+   ]
+  },
+  "ammo_box": {
+   "id": "ammo_box",
+   "gltf": "ammo_box.gltf",
+   "files": [
+    "textures/ammo_box_nor_gl_1k.jpg",
+    "textures/ammo_box_diff_1k.jpg",
+    "textures/ammo_box_arm_1k.jpg",
+    "ammo_box.bin"
+   ]
+  },
+  "medical_box": {
+   "id": "medical_box",
+   "gltf": "medical_box.gltf",
+   "files": [
+    "textures/medical_box_nor_gl_1k.jpg",
+    "textures/medical_box_diff_1k.jpg",
+    "textures/medical_box_arm_1k.jpg",
+    "medical_box.bin"
+   ]
+  },
+  "concrete_road_barrier": {
+   "id": "concrete_road_barrier",
+   "gltf": "concrete_road_barrier.gltf",
+   "files": [
+    "textures/concrete_road_barrier_nor_gl_1k.jpg",
+    "textures/concrete_road_barrier_arm_1k.jpg",
+    "textures/concrete_road_barrier_diff_1k.jpg",
+    "concrete_road_barrier.bin"
+   ]
+  },
+  "propane_tank": {
+   "id": "propane_tank",
+   "gltf": "propane_tank.gltf",
+   "files": [
+    "textures/propane_tank_nor_gl_1k.jpg",
+    "textures/propane_tank_diff_1k.jpg",
+    "textures/propane_tank_arm_1k.jpg",
+    "propane_tank.bin"
+   ]
+  },
+  "service_pistol": {
+   "id": "service_pistol",
+   "gltf": "service_pistol.gltf",
+   "files": [
+    "service_pistol.bin",
+    "textures/service_pistol_arm_1k.jpg",
+    "textures/service_pistol_diff_1k.jpg",
+    "textures/service_pistol_nor_gl_1k.jpg"
+   ]
+  },
+  "bolt_action_rifle_7_62": {
+   "id": "bolt_action_rifle_7_62",
+   "gltf": "bolt_action_rifle_7_62.gltf",
+   "files": [
+    "textures/bolt_action_rifle_7_62_accesories_nor_gl_1k.jpg",
+    "textures/bolt_action_rifle_7_62_accesories_diff_1k.jpg",
+    "textures/bolt_action_rifle_7_62_accesories_arm_1k.jpg",
+    "textures/bolt_action_rifle_7_62_nor_gl_1k.jpg",
+    "textures/bolt_action_rifle_7_62_diff_1k.jpg",
+    "textures/bolt_action_rifle_7_62_arm_1k.jpg",
+    "bolt_action_rifle_7_62.bin"
+   ]
+  },
+  "machete": {
+   "id": "machete",
+   "gltf": "machete.gltf",
+   "files": [
+    "textures/machete_nor_gl_1k.jpg",
+    "textures/machete_diff_1k.jpg",
+    "machete.bin",
+    "textures/machete_arm_1k.jpg"
+   ]
+  }
+ },
+ "characters": {
+  "license": "CC0 1.0 (Quaternius / Animated Zombie Pack, via codepawl/quaternius-glb on Hugging Face)",
+  "files": [
+   "Zombie.glb",
+   "ZombieSmooth.glb"
+  ],
+  "clips": [
+   "ZombieAttack",
+   "ZombieBite",
+   "ZombieCrawl",
+   "ZombieIdle",
+   "ZombieRun",
+   "ZombieWalk"
+  ]
+ },
+ "font": "ZCOOL QingKe HuangYou, SIL Open Font License 1.1 (Google Fonts)"
+}

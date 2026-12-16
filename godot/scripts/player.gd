@@ -1,16 +1,20 @@
 extends CharacterBody3D
 ## 第一人称玩家：移动、视角、三把武器、hitscan/爆头、可见曳光、后坐力、护甲。
 
+## 三把武器与视图模型一一对应，均为 Poly Haven CC0 1k PBR glTF
 const WEAPONS := [
-	{"id": "ak12", "name": "AK-12 ASSAULT RIFLE", "dmg": 26.0, "head": 2.5, "rate": 9.2,
-		"auto": true, "mag": 30, "reserve": 210, "pellets": 1, "spread": 0.012,
-		"range": 90.0, "reload": 2.05, "recoil": 0.052},
-	{"id": "m870", "name": "M870 PUMP SHOTGUN", "dmg": 19.0, "head": 1.8, "rate": 1.15,
-		"auto": false, "mag": 8, "reserve": 48, "pellets": 9, "spread": 0.075,
-		"range": 34.0, "reload": 3.10, "recoil": 0.20},
-	{"id": "kabar", "name": "KABAR COMBAT KNIFE", "dmg": 85.0, "head": 1.4, "rate": 1.9,
+	{"id": "rifle", "name": "7.62 SERVICE RIFLE", "model": "bolt_action_rifle_7_62",
+		"dmg": 32.0, "head": 2.6, "rate": 6.4,
+		"auto": true, "mag": 20, "reserve": 180, "pellets": 1, "spread": 0.010,
+		"range": 100.0, "reload": 2.25, "recoil": 0.055, "voice": "shot"},
+	{"id": "pistol", "name": "SERVICE PISTOL", "model": "service_pistol",
+		"dmg": 27.0, "head": 2.2, "rate": 4.6,
+		"auto": false, "mag": 15, "reserve": 120, "pellets": 1, "spread": 0.014,
+		"range": 60.0, "reload": 1.75, "recoil": 0.095, "voice": "shot"},
+	{"id": "machete", "name": "MACHETE", "model": "machete",
+		"dmg": 95.0, "head": 1.4, "rate": 1.9,
 		"auto": false, "mag": 1, "reserve": 0, "pellets": 1, "spread": 0.0,
-		"range": 2.6, "reload": 0.0, "recoil": 0.11},
+		"range": 2.8, "reload": 0.0, "recoil": 0.11, "voice": "shot"},
 ]
 
 var main: Node3D
@@ -23,8 +27,8 @@ var pitch := 0.0
 var hp := 100.0
 var armor := 75.0
 var cur := 0
-var ammo: Array[int] = [30, 8, 1]
-var reserve: Array[int] = [210, 48, 0]
+var ammo: Array[int] = [20, 15, 1]
+var reserve: Array[int] = [180, 120, 0]
 var next_fire := 0.0
 var reload_end := 0.0
 var reloading := false
@@ -40,9 +44,9 @@ var gun_models: Array[Node3D] = []
 var muzzle_flash: MeshInstance3D
 var flash_t := 0.0
 
-const GUN_POS := Vector3(0.44, -0.38, -0.98)
+const GUN_POS := Vector3(0.38, -0.33, -0.88)
 const GUN_ADS := Vector3(0.0, -0.22, -0.74)
-const GUN_YAW := 0.42
+const GUN_YAW := 0.34
 
 func setup(p_main: Node3D) -> void:
 	main = p_main
@@ -130,67 +134,32 @@ func _build_gun() -> void:
 	gun_root.position = GUN_POS
 	gun_root.scale = Vector3.ONE * 0.74
 	cam.add_child(gun_root)
-	var dark := _mat(Color(0.20, 0.22, 0.24), 0.48, 0.85)
-	var steel := _mat(Color(0.36, 0.39, 0.42), 0.34, 0.95)
-	var wood := _mat(Color(0.42, 0.25, 0.14), 0.82, 0.05)
-	var glove := _mat(Color(0.13, 0.14, 0.16), 0.92, 0.02)
-	var brass := _mat(Color(0.62, 0.48, 0.22), 0.34, 0.85)
-	gun_mats = [dark, steel, wood, glove, brass]
-	var metal_tex: Texture2D = load("res://assets/metal_diff.jpg")
-	steel.albedo_texture = metal_tex
-	steel.uv1_scale = Vector3(0.3, 0.3, 0.3)
-
-	# AK-12：机匣、导轨、长枪管、护木、弯弹匣、握把、枪托、准星、枪口制退器
-	var ak := Node3D.new()
-	gun_root.add_child(ak)
-	gun_models.append(ak)
-	_g(ak, _bm(Vector3(0.105, 0.125, 0.44)), dark, Vector3(0, 0, -0.10))
-	_g(ak, _bm(Vector3(0.075, 0.022, 0.40)), steel, Vector3(0, 0.076, -0.12))
-	_g(ak, _cm(0.019, 0.022, 0.50), steel, Vector3(0, 0.012, -0.52), Vector3.ONE, Vector3(PI / 2.0, 0, 0))
-	_g(ak, _bm(Vector3(0.095, 0.085, 0.28)), wood, Vector3(0, 0.005, -0.38))
-	for i in range(4):
-		_g(ak, _bm(Vector3(0.10, 0.012, 0.018)), steel, Vector3(0, 0.052, -0.48 + i * 0.07))
-	_g(ak, _bm(Vector3(0.070, 0.20, 0.11)), dark, Vector3(0, -0.16, -0.06),
-		Vector3.ONE, Vector3(-0.22, 0, 0))
-	_g(ak, _bm(Vector3(0.066, 0.17, 0.085)), dark, Vector3(0, -0.14, 0.10),
-		Vector3.ONE, Vector3(0.30, 0, 0))
-	_g(ak, _bm(Vector3(0.080, 0.095, 0.24)), wood, Vector3(0, -0.035, 0.25))
-	_g(ak, _bm(Vector3(0.030, 0.045, 0.045)), steel, Vector3(0, 0.098, -0.34))
-	_g(ak, _cm(0.030, 0.030, 0.055), steel, Vector3(0, 0.012, -0.79),
-		Vector3.ONE, Vector3(PI / 2.0, 0, 0))
-	# 握枪的手套，让视图模型不再是悬空的方块
-	_g(ak, _bm(Vector3(0.10, 0.13, 0.14)), glove, Vector3(-0.015, -0.19, 0.13),
-		Vector3.ONE, Vector3(0.30, 0, 0))
-	_g(ak, _bm(Vector3(0.11, 0.10, 0.13)), glove, Vector3(0.01, -0.06, -0.40),
-		Vector3.ONE, Vector3(0, 0, 0.25))
-
-	# M870：粗泵动护木 + 双管观感
-	var sg := Node3D.new()
-	gun_root.add_child(sg)
-	gun_models.append(sg)
-	_g(sg, _bm(Vector3(0.12, 0.13, 0.40)), dark, Vector3(0, 0, -0.02))
-	_g(sg, _cm(0.030, 0.030, 0.72), steel, Vector3(0, 0.035, -0.54),
-		Vector3.ONE, Vector3(PI / 2.0, 0, 0))
-	_g(sg, _cm(0.022, 0.022, 0.70), steel, Vector3(0, -0.035, -0.54),
-		Vector3.ONE, Vector3(PI / 2.0, 0, 0))
-	_g(sg, _bm(Vector3(0.13, 0.11, 0.26)), wood, Vector3(0, -0.02, -0.46))
-	_g(sg, _bm(Vector3(0.085, 0.17, 0.09)), wood, Vector3(0, -0.14, 0.12),
-		Vector3.ONE, Vector3(0.30, 0, 0))
-	_g(sg, _bm(Vector3(0.090, 0.11, 0.26)), wood, Vector3(0, -0.04, 0.28))
-	_g(sg, _bm(Vector3(0.10, 0.13, 0.14)), glove, Vector3(-0.01, -0.19, 0.14))
-	_g(sg, _bm(Vector3(0.12, 0.10, 0.13)), glove, Vector3(0.01, -0.10, -0.46))
-
-	# KABAR：刀身 + 护手 + 缠柄
-	var kn := Node3D.new()
-	gun_root.add_child(kn)
-	gun_models.append(kn)
-	_g(kn, _bm(Vector3(0.018, 0.10, 0.46)), steel, Vector3(0, 0, -0.42),
-		Vector3.ONE, Vector3(0.16, 0, 0))
-	_g(kn, _bm(Vector3(0.14, 0.028, 0.035)), brass, Vector3(0, 0, -0.18))
-	_g(kn, _cm(0.035, 0.038, 0.24), dark, Vector3(0, 0, -0.02),
-		Vector3.ONE, Vector3(PI / 2.0, 0, 0))
-	_g(kn, _bm(Vector3(0.11, 0.13, 0.16)), glove, Vector3(0, -0.04, 0.03),
-		Vector3.ONE, Vector3(0, 0, 0.22))
+	# 三把 Poly Haven CC0 glTF 自带 albedo/normal/ARM 贴图；只做视图模型的朝向与缩放
+	for w in WEAPONS:
+		var holder := Node3D.new()
+		gun_root.add_child(holder)
+		gun_models.append(holder)
+		var id: String = w["model"]
+		var ps: PackedScene = load("res://assets/models/%s/%s.gltf" % [id, id])
+		if ps == null:
+			continue
+		var n := ps.instantiate() as Node3D
+		holder.add_child(n)
+		match id:
+			"bolt_action_rifle_7_62":   # 原模型沿 +X，转到 -Z 成为第一人称长枪
+				n.rotation = Vector3(0, PI / 2.0, 0.06)
+				n.position = Vector3(-0.04, -0.02, 0.24)
+				n.scale = Vector3(0.44, 0.95, 0.95)
+			"service_pistol":
+				n.rotation = Vector3(0, PI / 2.0, 0.04)
+				n.position = Vector3(-0.04, -0.10, 0.20)
+				n.scale = Vector3.ONE * 2.5
+			"machete":                  # 原模型沿 +Y，压成斜向前上的砍刀
+				n.rotation = Vector3(-1.12, 0.0, 0.18)
+				n.position = Vector3(-0.05, -0.24, 0.20)
+				n.scale = Vector3.ONE * 1.05
+		for mi in n.find_children("*", "MeshInstance3D", true, false):
+			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	muzzle_flash = MeshInstance3D.new()
 	var fm := SphereMesh.new()
@@ -204,9 +173,11 @@ func _build_gun() -> void:
 	fmat.emission_energy_multiplier = 5.0
 	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	muzzle_flash.material_override = fmat
-	muzzle_flash.position = Vector3(0.0, 0.02, -0.84)
 	muzzle_flash.visible = false
 	gun_root.add_child(muzzle_flash)
+
+const FLASH_POS := [Vector3(0.0, 0.02, -0.52), Vector3(0.0, -0.05, -0.24),
+	Vector3(0.0, 0.0, -0.20)]
 
 func _switch_to(i: int) -> void:
 	cur = clampi(i, 0, WEAPONS.size() - 1)
@@ -216,9 +187,9 @@ func _switch_to(i: int) -> void:
 	gun_root.visible = true
 	for j in range(gun_models.size()):
 		gun_models[j].visible = (j == cur)
-	var s := 0.74 if cur == 0 else (0.68 if cur == 1 else 0.62)
-	gun_root.scale = Vector3(s, s, s)
-	gun_root.rotation = Vector3(0, GUN_YAW if cur != 2 else -0.10, 0)
+	gun_root.scale = Vector3.ONE * 0.74
+	gun_root.rotation = Vector3(0, GUN_YAW, 0)
+	muzzle_flash.position = FLASH_POS[cur]
 	main.update_weapon_hud(w["name"], ammo[cur], reserve[cur], cur)
 
 func switch_weapon(i: int) -> void:
@@ -318,7 +289,7 @@ func _physics_process(delta: float) -> void:
 	gun_root.position = Vector3(lerpf(GUN_POS.x, GUN_ADS.x, ads_k) + sway.x + sin(bob) * 0.006,
 		lerpf(GUN_POS.y, GUN_ADS.y, ads_k) + sway.y + cos(bob * 2.0) * 0.005,
 		lerpf(GUN_POS.z, GUN_ADS.z, ads_k))
-	var rest_yaw := GUN_YAW if cur != 2 else -0.10
+	var rest_yaw := GUN_YAW
 	gun_root.rotation.y = lerpf(rest_yaw, 0.0, ads_k)
 	cam.fov = lerpf(cam.fov, 62.0 if ads else (82.0 if sprint else 76.0), clampf(delta * 8.0, 0.0, 1.0))
 	flash_light.light_energy = maxf(0.0, flash_light.light_energy - delta * 90.0)
@@ -356,13 +327,13 @@ func fire() -> void:
 	pitch = clampf(pitch + rec * 0.10, -1.42, 1.42)
 	flash_light.light_energy = 5.5
 	flash_t = 0.045
-	main.play_sfx("shot" if w["id"] != "m870" else "shotgun")
+	main.play_sfx(str(w["voice"]))
 	main.update_weapon_hud(w["name"], ammo[cur], reserve[cur], cur)
 	main.crosshair_kick()
 
 	var origin := cam.global_position
 	var fwd := -cam.global_transform.basis.z
-	var muzzle_world := cam.global_transform * Vector3(0.26, -0.26, -1.45)
+	var muzzle_world := gun_root.to_global(FLASH_POS[cur])
 	var pellets: int = int(w["pellets"])
 	var spread: float = float(w["spread"]) * (0.42 if ads else 1.0)
 	var range_m: float = float(w["range"])

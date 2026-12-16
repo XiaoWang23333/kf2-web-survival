@@ -1,21 +1,23 @@
 extends CharacterBody3D
-## 一只 Zed：程序化低模 + 独立碰撞/头部区域 + 追击、攻击、受伤、倒地。
-## 由 main.gd 通过 preload("res://scripts/zed.gd").new() 创建。
-## 模型部件按「躯干 / 头 / 双臂支点 / 双腿支点」组织，动画只驱动具名支点，
-## 增加细节部件不会破坏走路摆动（避免靠 parts[7] 这类下标索引）。
+## 一只 Zed：Quaternius CC0 骨骼动画角色 + 独立碰撞/头部区域 + 追击、攻击、受伤、倒地。
+## 模型来自 CC0 "Animated Zombie Pack"（见 assets/SOURCE.txt），按体型/动画/染色区分 5 类 Zed。
+## AI、命中判定、玩家硬分离与网页版已验证的规则保持不变。
 
 const DEFS := {
 	"clot":     {"hp": 74.0,  "speed": 2.10, "dmg": 9.0,  "range": 1.65, "cd": 1.15, "dosh": 12,
-		"skin": Color(0.64, 0.31, 0.27), "shirt": Color(0.19, 0.22, 0.19), "scale": 1.00, "hair": true},
+		"tint": Color(0.38, 0.22, 0.21), "scale": 1.00, "model": "Zombie", "clip": "ZombieWalk"},
 	"crawler":  {"hp": 58.0,  "speed": 3.55, "dmg": 8.0,  "range": 1.50, "cd": 0.90, "dosh": 14,
-		"skin": Color(0.60, 0.27, 0.22), "shirt": Color(0.14, 0.16, 0.14), "scale": 0.81, "crawl": true},
+		"tint": Color(0.44, 0.21, 0.18), "scale": 0.86, "model": "ZombieSmooth",
+		"clip": "ZombieCrawl", "crawl": true},
 	"gorefast": {"hp": 118.0, "speed": 3.25, "dmg": 16.0, "range": 1.80, "cd": 0.95, "dosh": 24,
-		"skin": Color(0.72, 0.20, 0.15), "shirt": Color(0.16, 0.13, 0.12), "scale": 1.04},
+		"tint": Color(0.48, 0.18, 0.16), "scale": 1.04, "model": "Zombie", "clip": "ZombieRun"},
 	"bloat":    {"hp": 230.0, "speed": 1.10, "dmg": 19.0, "range": 1.95, "cd": 1.80, "dosh": 30,
-		"skin": Color(0.47, 0.50, 0.28), "shirt": Color(0.20, 0.22, 0.13), "scale": 1.28, "fat": true},
+		"tint": Color(0.34, 0.37, 0.24), "scale": 1.34, "model": "ZombieSmooth", "clip": "ZombieWalk"},
 	"scrake":   {"hp": 520.0, "speed": 2.00, "dmg": 29.0, "range": 2.10, "cd": 1.35, "dosh": 90,
-		"skin": Color(0.55, 0.54, 0.49), "shirt": Color(0.22, 0.23, 0.21), "scale": 1.18, "armor": true},
+		"tint": Color(0.32, 0.34, 0.36), "scale": 1.20, "model": "Zombie", "clip": "ZombieRun"},
 }
+
+const MODEL_SCALE := 0.30   # CC0 模型原始单位较大，0.30 对应约 1.8m 人形
 
 var kind: String = "clot"
 var def: Dictionary
@@ -29,16 +31,17 @@ var attack_cd := 0.0
 var flash := 0.0
 var phase := 0.0
 var skin_mat: StandardMaterial3D
-var shirt_mat: StandardMaterial3D
+var flash_mat: StandardMaterial3D
 var eye_mat: StandardMaterial3D
 var head_area: Area3D
 var root_vis: Node3D
-var arm_l: Node3D
-var arm_r: Node3D
-var leg_l: Node3D
-var leg_r: Node3D
-var head_vis: Node3D
+var char_model: Node3D
+var char_meshes: Array[MeshInstance3D] = []
+var anim: AnimationPlayer
+var eye_l: MeshInstance3D
+var eye_r: MeshInstance3D
 var crawl: bool = false
+var cur_clip: String = ""
 
 func setup(p_kind: String, p_main: Node3D, p_player: Node3D) -> void:
 	kind = p_kind
@@ -54,6 +57,7 @@ func setup(p_kind: String, p_main: Node3D, p_player: Node3D) -> void:
 	phase = randf() * 6.28
 	_build_model()
 	_build_collision()
+	_play_clip(str(def["clip"]))
 
 func _mat(c: Color, rough := 0.82, metal := 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -62,152 +66,75 @@ func _mat(c: Color, rough := 0.82, metal := 0.0) -> StandardMaterial3D:
 	m.metallic = metal
 	return m
 
-func _add_to(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3,
-		rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
-	var mi := MeshInstance3D.new()
-	mi.mesh = mesh
-	mi.material_override = mat
-	mi.position = pos
-	mi.rotation = rot
-	mi.scale = scl
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	parent.add_child(mi)
-	return mi
-
-func _pivot(parent: Node3D, pos: Vector3, rot := Vector3.ZERO) -> Node3D:
-	var n := Node3D.new()
-	n.position = pos
-	n.rotation = rot
-	parent.add_child(n)
-	return n
-
-func _box_mesh(size: Vector3) -> BoxMesh:
-	var b := BoxMesh.new()
-	b.size = size
-	return b
-
-func _cap_mesh(radius: float, height: float) -> CapsuleMesh:
-	var c := CapsuleMesh.new()
-	c.radius = radius
-	c.height = height
-	return c
-
-func _sph_mesh(radius: float, height: float) -> SphereMesh:
-	var s := SphereMesh.new()
-	s.radius = radius
-	s.height = height
-	return s
-
 func _build_model() -> void:
 	root_vis = Node3D.new()
 	add_child(root_vis)
 	var s: float = float(def["scale"])
-	var fat: bool = bool(def.get("fat", false))
-	var armored: bool = bool(def.get("armor", false))
-	root_vis.scale = Vector3(s * (1.14 if fat else 1.0), s, s * (1.14 if fat else 1.0))
-	skin_mat = _mat(def["skin"], 0.78)
-	shirt_mat = _mat(def["shirt"], 0.92)
-	var dark_mat := _mat(Color(0.09, 0.09, 0.10), 0.88)
-	var bone_mat := _mat(Color(0.66, 0.60, 0.50), 0.72)
-	var metal_mat := _mat(Color(0.34, 0.36, 0.38), 0.42, 0.75)
+	root_vis.scale = Vector3(s, s, s) * MODEL_SCALE
+	skin_mat = _mat(def["tint"], 0.94)
+	skin_mat.rim_enabled = true
+	skin_mat.rim = 0.42
+	skin_mat.rim_tint = 0.72
+	flash_mat = _mat(Color(1.0, 0.86, 0.82), 0.7)
+	flash_mat.emission_enabled = true
+	flash_mat.emission = Color(0.9, 0.5, 0.45)
+	flash_mat.emission_energy_multiplier = 0.8
 	eye_mat = StandardMaterial3D.new()
 	eye_mat.albedo_color = Color(1.0, 0.22, 0.10)
 	eye_mat.emission_enabled = true
 	eye_mat.emission = Color(1.0, 0.13, 0.05)
-	eye_mat.emission_energy_multiplier = 3.6
-	var wound_mat := StandardMaterial3D.new()
-	wound_mat.albedo_color = Color(0.26, 0.02, 0.02)
-	wound_mat.emission_enabled = true
-	wound_mat.emission = Color(0.28, 0.01, 0.01)
-	wound_mat.emission_energy_multiplier = 0.55
-	wound_mat.roughness = 0.55
+	eye_mat.emission_energy_multiplier = 6.0
 
-	var body_y := 0.62 if crawl else 1.08
-	var head_y := 0.80 if crawl else 1.70
-	var lean := -0.95 if crawl else 0.0
-	var front := -1.0   # Godot look_at 使 -Z 朝向玩家
-
-	# ---- 躯干：衬衫、胸腔、撕裂伤口、腰带 ----
-	_add_to(root_vis, _cap_mesh(0.31, 0.92), shirt_mat, Vector3(0, body_y, 0), Vector3(lean, 0, 0))
-	_add_to(root_vis, _sph_mesh(0.35, 0.50), shirt_mat,
-		Vector3(0, body_y + (0.0 if crawl else 0.20), 0), Vector3.ZERO, Vector3(1.0, 0.72, 0.84))
-	_add_to(root_vis, _box_mesh(Vector3(0.44, 0.09, 0.42)), dark_mat, Vector3(0, 0.86 if crawl else 0.80, 0))
-	if not crawl:
-		# 胸口外露伤口与撕开的衣襟，斜向不对称
-		_add_to(root_vis, _box_mesh(Vector3(0.19, 0.25, 0.045)), wound_mat,
-			Vector3(-0.08, body_y + 0.20, front * 0.29), Vector3(0, 0, 0.28))
-		_add_to(root_vis, _box_mesh(Vector3(0.10, 0.20, 0.04)), shirt_mat,
-			Vector3(0.16, body_y + 0.18, front * 0.31), Vector3(0, 0, -0.35))
-		_add_to(root_vis, _box_mesh(Vector3(0.055, 0.16, 0.04)), bone_mat,
-			Vector3(0.02, body_y + 0.30, front * 0.32), Vector3(0, 0, 0.20))
-	if armored:
-		# Scrake 的肩甲 / 胸甲，让它一眼区别于普通 Clot
-		_add_to(root_vis, _box_mesh(Vector3(0.72, 0.16, 0.34)), metal_mat,
-			Vector3(0, body_y + 0.36, 0), Vector3.ZERO, Vector3.ONE)
-		_add_to(root_vis, _box_mesh(Vector3(0.40, 0.34, 0.06)), metal_mat,
-			Vector3(0, body_y + 0.12, front * 0.32))
-
-	# ---- 头：颅骨、下颌、眉骨、发光红眼、发块、牙齿 ----
-	head_vis = _pivot(root_vis, Vector3(0, head_y, (0.10 if crawl else 0.0) * front))
-	_add_to(head_vis, _sph_mesh(0.225, 0.46), skin_mat, Vector3.ZERO, Vector3.ZERO, Vector3(1, 1, 0.92))
-	_add_to(head_vis, _box_mesh(Vector3(0.24, 0.10, 0.16)), skin_mat,
-		Vector3(0, -0.14, front * 0.12))
-	_add_to(head_vis, _box_mesh(Vector3(0.26, 0.045, 0.06)), dark_mat,
-		Vector3(0, 0.035, front * 0.205))
-	_add_to(head_vis, _box_mesh(Vector3(0.17, 0.025, 0.03)), bone_mat,
-		Vector3(0, -0.17, front * 0.205))
-	var eye := _sph_mesh(0.048, 0.096)
-	_add_to(head_vis, eye, eye_mat, Vector3(-0.082, 0.035, front * 0.215))
-	_add_to(head_vis, eye, eye_mat, Vector3(0.082, 0.035, front * 0.215))
-	if bool(def.get("hair", false)):
-		_add_to(head_vis, _sph_mesh(0.23, 0.20), dark_mat,
-			Vector3(0, 0.15, 0.02), Vector3.ZERO, Vector3(1.0, 0.72, 1.0))
-	head_vis.rotation.z = randf_range(-0.09, 0.09)
-
-	# ---- 双臂支点：上臂 + 前臂 + 手，僵尸式前伸 ----
-	var arm_mesh := _cap_mesh(0.105, 0.62)
-	var fore_mesh := _cap_mesh(0.085, 0.52)
-	var hand_mesh := _sph_mesh(0.095, 0.17)
+	var ps: PackedScene = load("res://assets/characters/%s.glb" % str(def["model"]))
+	if ps != null:
+		char_model = ps.instantiate() as Node3D
+		root_vis.add_child(char_model)
+		# CC0 模型是单 mesh 单材质、无贴图；按 Zed 类型染色并缓存 mesh 供受击白闪
+		for mi in char_model.find_children("*", "MeshInstance3D", true, false):
+			var m := mi as MeshInstance3D
+			if m.mesh != null and m.mesh.get_surface_count() > 0:
+				var src := m.mesh.surface_get_material(0) as StandardMaterial3D
+				if src != null and src.albedo_texture != null:
+					skin_mat.albedo_texture = src.albedo_texture
+			m.material_override = skin_mat
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			char_meshes.append(m)
+		for ap in char_model.find_children("*", "AnimationPlayer", true, false):
+			anim = ap as AnimationPlayer
+			break
+	# 发光红眼挂在未缩放的实体坐标系上，保证每一类 Zed 都有可读的头部特征
+	var eye_mesh := SphereMesh.new()
+	eye_mesh.radius = 0.060
+	eye_mesh.height = 0.12
+	var ey := 1.58 if not crawl else 0.72
 	for side in [-1.0, 1.0]:
-		var p := _pivot(root_vis, Vector3(0.40 * side, body_y + (0.02 if crawl else 0.30), 0),
-			Vector3(0.82 if not crawl else -0.35, 0, 0.18 * side))
-		_add_to(p, arm_mesh, skin_mat, Vector3(0, -0.30, 0))
-		_add_to(p, _box_mesh(Vector3(0.22, 0.16, 0.22)), shirt_mat, Vector3(0, -0.03, 0))
-		_add_to(p, fore_mesh, skin_mat, Vector3(0, -0.76, -0.04), Vector3(-0.30, 0, 0))
-		_add_to(p, hand_mesh, skin_mat, Vector3(0, -1.00, -0.10), Vector3.ZERO, Vector3(1, 1.2, 0.8))
+		var e := MeshInstance3D.new()
+		e.mesh = eye_mesh
+		e.material_override = eye_mat
+		e.position = Vector3(0.085 * side * s, ey * s, -0.26 * s)
+		add_child(e)
 		if side < 0.0:
-			arm_l = p
+			eye_l = e
 		else:
-			arm_r = p
+			eye_r = e
 
-	# ---- 双腿支点：裤腿 + 靴 ----
-	if not crawl:
-		var thigh := _cap_mesh(0.13, 0.62)
-		for side in [-1.0, 1.0]:
-			var p := _pivot(root_vis, Vector3(0.17 * side, 0.78, 0), Vector3(0, 0, 0.05 * side))
-			_add_to(p, thigh, shirt_mat, Vector3(0, -0.32, 0))
-			_add_to(p, _box_mesh(Vector3(0.20, 0.16, 0.30)), dark_mat,
-				Vector3(0, -0.70, front * 0.06))
-			if side < 0.0:
-				leg_l = p
-			else:
-				leg_r = p
-	else:
-		# 爬行者贴地但双腿仍可见，避免「只剩上半身」
-		for side in [-1.0, 1.0]:
-			var p := _pivot(root_vis, Vector3(0.24 * side, 0.38, 0.20), Vector3(1.15, 0, 0.22 * side))
-			_add_to(p, _cap_mesh(0.10, 0.52), shirt_mat, Vector3(0, -0.24, 0))
-			if side < 0.0:
-				leg_l = p
-			else:
-				leg_r = p
+func _play_clip(clip: String) -> void:
+	if anim == null or clip == cur_clip:
+		return
+	if not anim.has_animation(clip):
+		return
+	cur_clip = clip
+	var a := anim.get_animation(clip)
+	a.loop_mode = Animation.LOOP_LINEAR
+	anim.play(clip)
+	anim.speed_scale = clampf(float(def["speed"]) / 2.3, 0.7, 1.7)
 
 func _build_collision() -> void:
 	var s: float = float(def["scale"])
 	var cs := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
 	cap.radius = 0.38 * s
-	cap.height = (0.95 if crawl else 1.85) * s
+	cap.height = (1.05 if crawl else 1.85) * s
 	cs.shape = cap
 	cs.position.y = cap.height * 0.5
 	add_child(cs)
@@ -221,7 +148,7 @@ func _build_collision() -> void:
 	var hs := SphereShape3D.new()
 	hs.radius = 0.27 * s
 	hc.shape = hs
-	hc.position = Vector3(0, (0.80 if crawl else 1.70) * s, (0.10 if crawl else 0.0) * s)
+	hc.position = Vector3(0, (0.78 if crawl else 1.62) * s, 0)
 	head_area.add_child(hc)
 	head_area.set_meta("part", "head")
 	add_child(head_area)
@@ -230,10 +157,12 @@ func _physics_process(delta: float) -> void:
 	if dead:
 		dead_t += delta
 		var k := clampf(dead_t / 0.42, 0.0, 1.0)
-		# 侧倒收势：爬行者只塌下去，避免长身体旋转后插进地面
 		root_vis.rotation.x = (-0.32 if crawl else -1.42) * k
 		root_vis.rotation.z = (0.16 if crawl else 0.30) * k
 		root_vis.position.y = 0.0
+		if eye_l != null:
+			eye_l.visible = false
+			eye_r.visible = false
 		if dead_t > 6.0:
 			queue_free()
 		return
@@ -252,10 +181,12 @@ func _physics_process(delta: float) -> void:
 		main.hurt_player(float(def["dmg"]), global_position)
 		velocity.x = 0.0
 		velocity.z = 0.0
+		_play_clip("ZombieAttack")
 	else:
 		var sp := float(def["speed"])
 		velocity.x = dir.x * sp
 		velocity.z = dir.z * sp
+		_play_clip(str(def["clip"]))
 	move_and_slide()
 	if d > 0.05:
 		var target := Vector3(player.global_position.x, global_position.y, player.global_position.z)
@@ -268,23 +199,16 @@ func _physics_process(delta: float) -> void:
 		var push := flat.normalized() * gap
 		global_position.x = player.global_position.x + push.x
 		global_position.z = player.global_position.z + push.y
-	# 具名支点驱动的走路 / 挥臂循环
-	phase += delta * (6.0 if not attacking else 2.0)
-	var sw := sin(phase) * (0.16 if not attacking else 0.42)
-	if leg_l != null:
-		leg_l.rotation.x = sw
-		leg_r.rotation.x = -sw
-	if arm_l != null:
-		arm_l.rotation.x = (0.82 if not crawl else -0.35) - sw * 0.75
-		arm_r.rotation.x = (0.82 if not crawl else -0.35) + sw * 0.75
-	if head_vis != null:
-		head_vis.rotation.y = sin(phase * 0.35) * 0.10
-	root_vis.position.y = abs(sin(phase * 0.5)) * 0.035
-	# 受击白闪
-	var f := flash
-	skin_mat.emission_enabled = f > 0.01
-	skin_mat.emission = Color(1.0, 0.85, 0.80)
-	skin_mat.emission_energy_multiplier = f * 1.6
+	phase += delta
+	# 受击白闪（材质覆盖到单 mesh 上，恢复时换回类型染色材质）
+	if char_meshes.size() > 0:
+		var want: Material = flash_mat if flash > 0.05 else skin_mat
+		for m in char_meshes:
+			if m.material_override != want:
+				m.material_override = want
+	if eye_l != null:
+		var pulse := 0.9 + sin(phase * 3.0) * 0.1
+		eye_mat.emission_energy_multiplier = 6.0 * pulse
 
 func hit(dmg: float, head: bool, point: Vector3) -> void:
 	if dead:
@@ -304,6 +228,8 @@ func die(head: bool) -> void:
 	collision_layer = 0
 	head_area.collision_layer = 0
 	velocity = Vector3.ZERO
+	if anim != null:
+		anim.speed_scale = 0.0
 	main.on_zed_killed(self, head)
 
 func flat_dist() -> float:
