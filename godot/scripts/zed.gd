@@ -49,9 +49,9 @@ var flash_mat: StandardMaterial3D
 var scan_mat: StandardMaterial3D
 var corpse_mat: StandardMaterial3D
 var eye_mat: StandardMaterial3D
-# 每个 mesh 自己的「常态材质」，material_override 在有效材质之间切换，
-# 永不写 null：Godot 4.7 对 null override 会每帧刷 material_* 报错。
-var base_mats: Array[Material] = []
+# 每个 mesh 每个 surface 自己的常态分色材质。用 surface override 切换，
+# 绝不用 material_override 盖掉整只角色的分色，也绝不写 null（Godot 会刷报错）。
+var base_mats: Array = []
 var marked := false
 var head_area: Area3D
 var root_vis: Node3D
@@ -131,10 +131,11 @@ func _build_model() -> void:
 			var m := mi as MeshInstance3D
 			if m.mesh == null:
 				continue
-			var first_mat: Material = null
+			var surfaces: Array[Material] = []
 			for si in range(m.mesh.get_surface_count()):
 				var src := m.mesh.surface_get_material(si) as StandardMaterial3D
 				if src == null:
+					surfaces.append(null)
 					continue
 				var mat := src.duplicate() as StandardMaterial3D
 				# 之前冲白 52% 让 Zed 在雨夜里变成发光的粉白玩偶；保住暗色类型分色
@@ -162,13 +163,9 @@ func _build_model() -> void:
 				mat.rim = 0.34
 				mat.rim_tint = 0.55
 				m.set_surface_override_material(si, mat)
-				if first_mat == null:
-					first_mat = mat
+				surfaces.append(mat)
 			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			if first_mat == null:
-				first_mat = skin_mat
-			base_mats.append(first_mat)
-			m.material_override = first_mat
+			base_mats.append(surfaces)
 			char_meshes.append(m)
 		for ap in char_model.find_children("*", "AnimationPlayer", true, false):
 			anim = ap as AnimationPlayer
@@ -303,16 +300,26 @@ func _physics_process(delta: float) -> void:
 		global_position.x = player.global_position.x + push.x
 		global_position.z = player.global_position.z + push.y
 	phase += delta
-	# 材质覆盖始终在有效材质之间切换，绝不写 null（Godot 会刷 material_* 报错）
+	# 按 surface 在「常态分色 / 受击 / SCAN」之间切换，保留模块化角色的衣服与皮肤分色；
+	# 绝不写 null（Godot 4.7 的 Vulkan renderer 会每帧刷 material_* 报错）
+	var effect: Material = null
+	if flash > 0.05:
+		effect = flash_mat
+	elif marked:
+		effect = scan_mat
 	for i in range(char_meshes.size()):
 		var m := char_meshes[i] as MeshInstance3D
-		var want: Material = base_mats[i] if i < base_mats.size() else skin_mat
-		if flash > 0.05:
-			want = flash_mat
-		elif marked:
-			want = scan_mat
-		if m.material_override != want:
-			m.material_override = want
+		if m.mesh == null or i >= base_mats.size():
+			continue
+		var surfaces: Array = base_mats[i]
+		for si in range(m.mesh.get_surface_count()):
+			var want: Material = effect
+			if want == null and si < surfaces.size():
+				want = surfaces[si] as Material
+			if want == null:
+				want = skin_mat
+			if m.get_surface_override_material(si) != want:
+				m.set_surface_override_material(si, want)
 	if eye_l != null:
 		var pulse := 0.9 + sin(phase * 3.0) * 0.1
 		eye_mat.emission_energy_multiplier = 2.8 * pulse
@@ -349,7 +356,11 @@ func die(head: bool) -> void:
 	flash = 0.0
 	marked = false
 	for m in char_meshes:
-		m.material_override = corpse_mat
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for si in range(mi.mesh.get_surface_count()):
+			mi.set_surface_override_material(si, corpse_mat)
 	collision_layer = 0
 	head_area.collision_layer = 0
 	velocity = Vector3.ZERO

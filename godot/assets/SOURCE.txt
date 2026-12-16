@@ -26,9 +26,16 @@ Quaternius "Ultimate Animated Character Pack" (https://quaternius.com) - CC0 1.0
               Walk, Walk_Carry
 
 ZCOOL QingKe HuangYou (Google Fonts) - SIL Open Font License 1.1
-  assets/fonts/ZCOOLQingKeHuangYou-Regular.ttf
+  assets/fonts/ZCOOLQingKeHuangYou-Regular.ttf  (display / large numerals)
+Noto Sans SC (Google Fonts, ofl/notosanssc) - SIL Open Font License 1.1
+  assets/fonts/NotoSansSC-Subset.ttf  (body text; subset to the chars used by this project)
 
 Earlier extracted/untextured GLBs, single-channel jpg textures, simhei.ttf, and the
 superseded "Animated Zombie Pack" (Zombie.glb / ZombieSmooth.glb) were removed.
 Unused downloads (courtyard_night HDRI, old_gas_mask, candidate character packs)
 are not shipped and are therefore excluded from the lists above.
+
+Art-pass 2 additions (Poly Haven CC0, https://polyhaven.com/license):
+  Textures: asphalt_03, metal_grate_rusty (1k diff / nor_gl / arm)
+  HDRI: dresden_station_night_2k.hdr (sharper sky/ambient than the 1k variant)
+  Models: street_lamp_01, metal_tool_chest, WetFloorSign_01, trashbag (glTF + .bin + dependency textures)

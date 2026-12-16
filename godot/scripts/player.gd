@@ -159,18 +159,36 @@ func _build_gun() -> void:
 				n.position = Vector3(-0.05, -0.24, 0.20)
 				n.scale = Vector3.ONE * 1.05
 		for mi in n.find_children("*", "MeshInstance3D", true, false):
-			(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var gm := mi as MeshInstance3D
+			gm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			if gm.mesh == null:
+				continue
+			# 美术向：原 glTF 的橙木枪托 + 白绷带在冷蓝雨夜里像卡通水枪；
+			# 复制 PBR 材质做暗冷调色，保留 normal / ARM 细节，亮部压得更狠
+			for si in range(gm.mesh.get_surface_count()):
+				var src := gm.get_surface_override_material(si)
+				if src == null:
+					src = gm.mesh.surface_get_material(si)
+				if not (src is StandardMaterial3D):
+					continue
+				var mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+				var lum: float = (mat.albedo_color.r + mat.albedo_color.g + mat.albedo_color.b) / 3.0
+				var cool := Color(0.50, 0.56, 0.64) if lum < 0.72 else Color(0.34, 0.39, 0.47)
+				mat.albedo_color = mat.albedo_color * cool
+				mat.roughness = maxf(mat.roughness, 0.62)
+				mat.metallic = minf(mat.metallic, 0.55)
+				gm.set_surface_override_material(si, mat)
 
 	muzzle_flash = MeshInstance3D.new()
 	var fm := SphereMesh.new()
-	fm.radius = 0.10
-	fm.height = 0.20
+	fm.radius = 0.075
+	fm.height = 0.15
 	muzzle_flash.mesh = fm
 	var fmat := StandardMaterial3D.new()
-	fmat.albedo_color = Color(1.0, 0.76, 0.34)
+	fmat.albedo_color = Color(1.0, 0.86, 0.62)
 	fmat.emission_enabled = true
-	fmat.emission = Color(1.0, 0.60, 0.20)
-	fmat.emission_energy_multiplier = 5.0
+	fmat.emission = Color(1.0, 0.72, 0.38)
+	fmat.emission_energy_multiplier = 2.4
 	fmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	muzzle_flash.material_override = fmat
 	muzzle_flash.visible = false
@@ -299,7 +317,7 @@ func _physics_process(delta: float) -> void:
 	if muzzle_flash != null:
 		muzzle_flash.visible = flash_t > 0.0
 		if muzzle_flash.visible:
-			muzzle_flash.scale = Vector3.ONE * (0.7 + flash_t * 12.0)
+			muzzle_flash.scale = Vector3.ONE * (0.6 + flash_t * 7.0)
 
 	if reloading and main.t >= reload_end:
 		_finish_reload()
@@ -328,8 +346,8 @@ func fire() -> void:
 	var rec := float(w["recoil"])
 	# 后坐力只做可回落的视角抖动；不再永久累加 pitch（连发会把准星无限抬高）
 	recoil_pitch = clampf(recoil_pitch + rec * 0.06, 0.0, 0.14)
-	flash_light.light_energy = 5.5
-	flash_t = 0.045
+	flash_light.light_energy = 3.2
+	flash_t = 0.034
 	main.play_sfx(str(w["voice"]))
 	main.update_weapon_hud(w["name"], ammo[cur], reserve[cur], cur)
 	main.crosshair_kick()
@@ -348,7 +366,7 @@ func fire() -> void:
 			dir = (fwd + cam.global_transform.basis.x * randf_range(-spread, spread)
 				+ cam.global_transform.basis.y * randf_range(-spread, spread)).normalized()
 		var res := _ray(origin, origin + dir * range_m)
-		var end := origin + dir * minf(range_m, 34.0)
+		var end := origin + dir * minf(range_m, 22.0)
 		var part := "body"
 		var zed: Object = null
 		if res.has("collider"):
@@ -389,14 +407,14 @@ func _add_tracer(from: Vector3, to: Vector3) -> void:
 	var mi := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = 0.0
-	cyl.bottom_radius = 0.019
+	cyl.bottom_radius = 0.012
 	cyl.height = 1.0
 	mi.mesh = cyl
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.80, 0.42)
+	m.albedo_color = Color(1.0, 0.88, 0.70)
 	m.emission_enabled = true
-	m.emission = Color(1.0, 0.72, 0.30)
-	m.emission_energy_multiplier = 3.0
+	m.emission = Color(1.0, 0.82, 0.56)
+	m.emission_energy_multiplier = 1.8
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mi.material_override = m
 	get_tree().current_scene.add_child(mi)
@@ -404,7 +422,7 @@ func _add_tracer(from: Vector3, to: Vector3) -> void:
 	mi.scale = Vector3(1, d.length(), 1)
 	mi.look_at(to, Vector3.UP)
 	mi.rotate_x(PI / 2.0)
-	tracers.append({"mi": mi, "life": 0.075})
+	tracers.append({"mi": mi, "life": 0.052})
 
 func _update_tracers(delta: float) -> void:
 	for i in range(tracers.size() - 1, -1, -1):

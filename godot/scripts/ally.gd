@@ -176,22 +176,26 @@ func _add_tracer(to: Vector3) -> void:
 	var d := to - from
 	if d.length() < 0.05:
 		return
+	# 美术向：原来整条 20m 的硬边黄线会横穿玩家视野；只画近端一小段短曳光
+	if d.length() > 8.0:
+		to = from + d.normalized() * 8.0
+		d = to - from
 	var mi := MeshInstance3D.new()
 	var box := BoxMesh.new()
-	box.size = Vector3(0.022, 0.022, d.length())
+	box.size = Vector3(0.012, 0.012, d.length())
 	mi.mesh = box
 	var m := StandardMaterial3D.new()
-	m.albedo_color = Color(1.0, 0.82, 0.48)
+	m.albedo_color = Color(0.95, 0.86, 0.68)
 	m.emission_enabled = true
-	m.emission = Color(1.0, 0.62, 0.22)
-	m.emission_energy_multiplier = 2.4
+	m.emission = Color(0.90, 0.72, 0.46)
+	m.emission_energy_multiplier = 1.4
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mi.material_override = m
 	mi.position = (from + to) * 0.5
 	# 必须先入场景树再 look_at，否则 Godot 报 "Node not inside tree" 且朝向不生效
 	main.add_child(mi)
 	mi.look_at(to, Vector3.UP)
-	tracers.append({"mesh": mi, "t": 0.09})
+	tracers.append({"mesh": mi, "t": 0.055})
 
 func _update_tracers(delta: float) -> void:
 	for i in range(tracers.size() - 1, -1, -1):

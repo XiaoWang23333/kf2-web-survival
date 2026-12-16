@@ -67,10 +67,27 @@
     "brown_leather_arm.jpg"
    ],
    "usage": "character surface overlay (1k PBR)"
+  },
+  "asphalt_03": {
+   "id": "asphalt_03",
+   "files": [
+    "asphalt_03_diff.jpg",
+    "asphalt_03_nor_gl.jpg",
+    "asphalt_03_arm.jpg"
+   ]
+  },
+  "metal_grate_rusty": {
+   "id": "metal_grate_rusty",
+   "files": [
+    "metal_grate_rusty_diff.jpg",
+    "metal_grate_rusty_nor_gl.jpg",
+    "metal_grate_rusty_arm.jpg"
+   ]
   }
  },
  "hdris": {
-  "dresden_station_night": "dresden_station_night_1k.hdr"
+  "dresden_station_night": "dresden_station_night_1k.hdr",
+  "dresden_station_night_2k": "dresden_station_night_2k.hdr"
  },
  "models": {
   "Barrel_01": {
@@ -190,6 +207,46 @@
     "machete.bin",
     "textures/machete_arm_1k.jpg"
    ]
+  },
+  "street_lamp_01": {
+   "id": "street_lamp_01",
+   "gltf": "street_lamp_01.gltf",
+   "files": [
+    "textures/street_lamp_01_arm_1k.jpg",
+    "textures/street_lamp_01_diff_1k.jpg",
+    "textures/street_lamp_01_nor_gl_1k.jpg",
+    "street_lamp_01.bin"
+   ]
+  },
+  "metal_tool_chest": {
+   "id": "metal_tool_chest",
+   "gltf": "metal_tool_chest.gltf",
+   "files": [
+    "metal_tool_chest.bin",
+    "textures/metal_tool_chest_nor_gl_1k.jpg",
+    "textures/metal_tool_chest_arm_1k.jpg",
+    "textures/metal_tool_chest_diff_1k.jpg"
+   ]
+  },
+  "WetFloorSign_01": {
+   "id": "WetFloorSign_01",
+   "gltf": "WetFloorSign_01.gltf",
+   "files": [
+    "textures/WetFloorSign_01_arm_1k.jpg",
+    "textures/WetFloorSign_01_nor_gl_1k.jpg",
+    "textures/WetFloorSign_01_diff_1k.jpg",
+    "WetFloorSign_01.bin"
+   ]
+  },
+  "trashbag": {
+   "id": "trashbag",
+   "gltf": "trashbag.gltf",
+   "files": [
+    "textures/trashbag_nor_gl_1k.jpg",
+    "textures/trashbag_diff_1k.jpg",
+    "textures/trashbag_arm_1k.jpg",
+    "trashbag.bin"
+   ]
   }
  },
  "characters": {
@@ -233,5 +290,6 @@
    "Walk_Carry"
   ]
  },
- "font": "ZCOOL QingKe HuangYou, SIL Open Font License 1.1 (Google Fonts)"
+ "font": "ZCOOL QingKe HuangYou, SIL Open Font License 1.1 (Google Fonts)",
+ "font_body": "NotoSansSC-Subset.ttf (Noto Sans SC, SIL OFL 1.1, Google Fonts; subset to project glyphs)"
 }

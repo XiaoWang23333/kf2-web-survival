@@ -57,9 +57,9 @@ var zt_ability_label: Label
 var zt_abilities_active := false
 
 const SUPPLY := [
-	{"title": "OVERPRESSURE / 高压弹", "desc": "全武器伤害 +18%\n追求爆头效率与 ZED-TIME", "col": Color(0.58, 0.15, 0.11)},
-	{"title": "PLATING / 装甲板", "desc": "护甲 +50（上限 150）\n正面硬扛精英波", "col": Color(0.12, 0.30, 0.48)},
-	{"title": "FIELD KIT / 野战补给", "desc": "弹药补满 · 生命 +35\nZED-TIME 蓄能 +30", "col": Color(0.16, 0.38, 0.20)},
+	{"title": "OVERPRESSURE / 高压弹", "desc": "全武器伤害强化\n递减叠加，上限 ×1.30", "col": Color(0.86, 0.28, 0.20)},
+	{"title": "PLATING / 装甲板", "desc": "护甲 +50（上限 150）\n正面硬扛精英波", "col": Color(0.32, 0.66, 0.98)},
+	{"title": "FIELD KIT / 野战补给", "desc": "弹药与生命补满\nZED-TIME 蓄能 +30", "col": Color(0.36, 0.82, 0.46)},
 ]
 
 var env: Environment
@@ -68,6 +68,7 @@ var world_env: WorldEnvironment
 var ground_mat: StandardMaterial3D
 var player: Node3D
 var font: Font
+var font_body: Font
 var zeds: Array = []
 var allies: Array = []
 var ally_panels: Array = []
@@ -99,6 +100,7 @@ var menu_text: Label
 var menu_prompt: Label
 var supply_tip: Label
 var supply_bought := false
+var hint_t := 0.0
 const FIELD_COST := 250
 
 # ============================ 生命周期 ============================
@@ -265,22 +267,23 @@ func _setup_world() -> void:
 	# Poly Haven CC0 夜景 HDRI：真实照片级天空 + 基于图像的环境光与反射
 	sky = Sky.new()
 	var pm := PanoramaSkyMaterial.new()
-	pm.panorama = load("res://assets/hdri/dresden_station_night_1k.hdr")
-	pm.energy_multiplier = 0.19
+	pm.panorama = load("res://assets/hdri/dresden_station_night_2k.hdr")
+	pm.energy_multiplier = 0.155
 	sky.sky_material = pm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.sky_rotation = Vector3(0, 1.15, 0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 1.0
-	env.ambient_light_energy = 0.96
+	env.ambient_light_energy = 1.08
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
-	env.tonemap_white = 1.7
+	# 美术向：压掉 HDRI 灯带/枪口焰的高光溢出，把动态范围留给暗部层次
+	env.tonemap_exposure = 1.02
+	env.tonemap_white = 2.4
 	env.glow_enabled = true
-	env.glow_intensity = 0.62
-	env.glow_bloom = 0.12
-	env.glow_hdr_threshold = 1.02
+	env.glow_intensity = 0.40
+	env.glow_bloom = 0.06
+	env.glow_hdr_threshold = 1.28
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.085, 0.098, 0.135)
@@ -366,6 +369,38 @@ func _place(id: String, pos: Vector3, rot: float, scl: float) -> Node3D:
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	return n
 
+## 美术调色：CC0 模型自带的白色/高饱和 albedo 在雨夜里会过曝成塑料玩具，
+## 复制它的 PBR 材质后乘一个暗冷色，保留 normal/ARM 细节。
+func _tint_model(n: Node3D, col: Color, rough := -1.0) -> void:
+	if n == null:
+		return
+	for mi in n.find_children("*", "MeshInstance3D", true, false):
+		var m0 := mi as MeshInstance3D
+		if m0.mesh == null:
+			continue
+		for si in range(m0.mesh.get_surface_count()):
+			var src := m0.get_surface_override_material(si)
+			if src == null:
+				src = m0.mesh.surface_get_material(si)
+			if not (src is StandardMaterial3D):
+				continue
+			var mat := (src as StandardMaterial3D).duplicate() as StandardMaterial3D
+			mat.albedo_color = mat.albedo_color * col
+			if rough > 0.0:
+				mat.roughness = rough
+			m0.set_surface_override_material(si, mat)
+
+## 水迹/贴花用的径向渐隐 alpha：硬边椭圆在湿地面上会变成「贴歪的白地砖」。
+func _soft_mask() -> ImageTexture:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	for y in range(64):
+		for x in range(64):
+			var d := Vector2(x - 31.5, y - 31.5).length() / 31.5
+			var a: float = clampf(1.0 - d, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			img.set_pixel(x, y, Color(1, 1, 1, a))
+	return ImageTexture.create_from_image(img)
+
 func _light(pos: Vector3, col: Color, energy: float, rng_: float) -> OmniLight3D:
 	var l := OmniLight3D.new()
 	l.position = pos
@@ -377,8 +412,9 @@ func _light(pos: Vector3, col: Color, energy: float, rng_: float) -> OmniLight3D
 	return l
 
 func _build_arena() -> void:
-	ground_mat = _pbr("asphalt_01", Vector3(16, 16, 1),
-		Color(0.58, 0.60, 0.64), 0.62, 0.35)
+	# 换成带污渍/裂纹的脏沥青，降 metallic，避免地面被 HDRI 照成一整片镜面白斑
+	ground_mat = _pbr("asphalt_03", Vector3(12, 12, 1),
+		Color(0.52, 0.55, 0.60), 0.74, 0.18)
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(ARENA * 2.0, ARENA * 2.0)
 	var floor_mi := MeshInstance3D.new()
@@ -397,7 +433,8 @@ func _build_arena() -> void:
 
 	var wall_mat := _pbr("concrete_block_wall", Vector3(7, 2.2, 1), Color(0.64, 0.64, 0.66))
 	var rust_mat := _pbr("rusty_metal_02", Vector3(3, 2, 1), Color(0.86, 0.78, 0.72))
-	var metal_mat := _pbr("metal_plate", Vector3(2, 2, 1), Color(0.78, 0.82, 0.88))
+	# 掩体的菱形防滑纹在近景会变成一整块抢眼的亮板：压暗、放大纹理减少重复
+	var metal_mat := _pbr("metal_plate", Vector3(1.2, 1.2, 1), Color(0.46, 0.50, 0.56))
 	# 平台压暗到接近湿沥青，避免矩形亮板在夜景里像贴歪的白地砖
 	var plat_mat := _pbr("dirty_concrete", Vector3(4, 3, 1), Color(0.40, 0.42, 0.46), 0.58, 0.28)
 	var H := 7.0
@@ -435,9 +472,26 @@ func _build_arena() -> void:
 			Vector3(-18, 6.2, 12), Vector3(18, 6.2, 12)]:
 		_place("hanging_industrial_lamp", lp, 0.0, 1.5)
 		_light(lp + Vector3(0, -2.0, 0), Color(1.0, 0.78, 0.52), 5.0, 14.0)
-	# 墙面管道组，只放两处避免 106 mesh 的组被大规模实例化
-	_place("modular_pipes", Vector3(-30.0, 0.6, -10.0), PI / 2.0, 1.4)
-	_place("modular_pipes", Vector3(30.0, 0.6, 8.0), -PI / 2.0, 1.4)
+	# 墙面管道组，只放两处避免 106 mesh 的组被大规模实例化；压暗成湿冷的锈铁色
+	_tint_model(_place("modular_pipes", Vector3(-30.0, 0.6, -10.0), PI / 2.0, 1.4),
+		Color(0.38, 0.42, 0.50), 0.84)
+	_tint_model(_place("modular_pipes", Vector3(30.0, 0.6, 8.0), -PI / 2.0, 1.4),
+		Color(0.38, 0.42, 0.50), 0.84)
+	# 新一轮美术资源：路灯造纵深剪影，工具箱/垃圾袋/湿滑牌补地面细节
+	var grate := _pbr("metal_grate_rusty", Vector3(2, 1, 1), Color(0.44, 0.46, 0.50), 0.82, 0.42)
+	for g in [Vector3(0, 0.025, -13.2), Vector3(0, 0.025, 1.2),
+			Vector3(-8.4, 0.025, -6), Vector3(8.4, 0.025, -6)]:
+		_box(g, Vector3(3.4, 0.05, 0.9), grate, false)
+	for sl in [Vector3(-24, 0, -22), Vector3(24, 0, -22),
+			Vector3(-24, 0, 20), Vector3(24, 0, 20)]:
+		_tint_model(_place("street_lamp_01", sl, 0.0, 1.15), Color(0.62, 0.66, 0.74), 0.8)
+		_light(sl + Vector3(0, 4.4, 0), Color(1.0, 0.72, 0.46), 2.6, 15.0)
+	for p in [[-11.8, -12.2, 0.3], [12.2, 12.6, -0.5], [-20.0, 6.0, 0.9]]:
+		_place("metal_tool_chest", Vector3(p[0], 0, p[1]), p[2], 1.0)
+	for p in [[-5.2, 0.6, 0.2], [7.4, -7.0, -0.6]]:
+		_place("WetFloorSign_01", Vector3(p[0], 0, p[1]), p[2], 1.25)
+	for p in [[-27.0, -2.0, 0.4], [26.5, 3.0, -0.3], [14.0, 24.0, 0.8]]:
+		_place("trashbag", Vector3(p[0], 0, p[1]), p[2], 1.35)
 
 	var ember_mat := StandardMaterial3D.new()
 	ember_mat.albedo_color = Color(0.55, 0.20, 0.08)
@@ -476,22 +530,23 @@ func _build_arena() -> void:
 		bulb.material_override = m
 		bulb.position = ap
 		add_child(bulb)
-	# 湿地面：几摊不规则的低粗糙度水迹，接住火盆与警报灯的反射
+	# 湿地面：柔和渐隐的水迹贴片接住火盆与警报灯的反射；
+	# 原来是压扁的球体 + 硬边 alpha，会形成一整块斜切亮白「地砖」
 	var wet := StandardMaterial3D.new()
-	wet.albedo_color = Color(0.18, 0.21, 0.26, 0.20)
-	wet.roughness = 0.16
-	wet.metallic = 0.35
+	wet.albedo_texture = _soft_mask()
+	wet.albedo_color = Color(0.32, 0.37, 0.44, 0.34)
+	wet.roughness = 0.26
+	wet.metallic = 0.22
 	wet.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var puddle_mesh := SphereMesh.new()
-	puddle_mesh.radius = 1.0
-	puddle_mesh.height = 2.0
+	var puddle_mesh := PlaneMesh.new()
+	puddle_mesh.size = Vector2(2, 2)
 	for p in [[-4.2, 2.5, 2.4, 1.5], [5.0, -2.0, 1.8, 2.6], [-1.5, 9.0, 2.2, 0.9],
 			[12.0, 10.0, 2.0, 1.6], [-13.0, -6.0, 2.6, 1.3], [2.0, -16.0, 3.4, 1.7]]:
 		var mi := MeshInstance3D.new()
 		mi.mesh = puddle_mesh
 		mi.material_override = wet
-		mi.position = Vector3(p[0], 0.016, p[1])
-		mi.scale = Vector3(p[2], 0.012, p[3])
+		mi.position = Vector3(p[0], 0.014, p[1])
+		mi.scale = Vector3(p[2], 1, p[3])
 		add_child(mi)
 	_build_rain()
 
@@ -559,15 +614,35 @@ func refill_squad() -> void:
 func _lbl(parent: Node, txt: String, size: int, col: Color, pos: Vector2, anchor := "") -> Label:
 	var l := Label.new()
 	l.text = txt
-	l.add_theme_font_override("font", font)
+	# 站酷庆科黄油体是装饰标题体，小字会糊成一团：≤22px 的正文/标签用清晰黑体
+	l.add_theme_font_override("font", font_body if (font_body != null and size <= 22) else font)
 	l.add_theme_font_size_override("font_size", size)
 	l.add_theme_color_override("font_color", col)
 	l.position = pos
 	parent.add_child(l)
 	return l
 
+## HUD 面板：低透明度深色玻璃 + 一条强调色边，把调试式浮字收进有层级的界面
+func _panel(parent: Node, pos: Vector2, sz: Vector2, accent: Color,
+		alpha := 0.52, edge := "top") -> void:
+	var bg := ColorRect.new()
+	bg.color = Color(0.025, 0.038, 0.055, alpha)
+	bg.position = pos
+	bg.size = sz
+	parent.add_child(bg)
+	var line := ColorRect.new()
+	line.color = accent
+	if edge == "left":
+		line.position = pos
+		line.size = Vector2(3, sz.y)
+	else:
+		line.position = pos
+		line.size = Vector2(sz.x, 2)
+	parent.add_child(line)
+
 func _build_hud() -> void:
 	font = load("res://assets/fonts/ZCOOLQingKeHuangYou-Regular.ttf") as Font
+	font_body = load("res://assets/fonts/NotoSansSC-Subset.ttf") as Font
 	hud = CanvasLayer.new()
 	add_child(hud)
 	var vp := Vector2(1600, 900)
@@ -600,8 +675,9 @@ func _build_hud() -> void:
 	crosshair.add_child(dot)
 
 	# 左下：生命 / 护甲
-	_lbl(hud, "HEALTH / 生命", 13, Color(0.68, 0.72, 0.76), Vector2(44, 790))
-	hp_label = _lbl(hud, "100", 42, Color(0.94, 0.95, 0.96), Vector2(40, 806))
+	_panel(hud, Vector2(34, 772), Vector2(252, 118), Color(0.86, 0.20, 0.14), 0.52, "left")
+	_lbl(hud, "HEALTH / 生命", 14, Color(0.76, 0.80, 0.84), Vector2(50, 780))
+	hp_label = _lbl(hud, "100", 46, Color(0.96, 0.97, 0.98), Vector2(46, 804))
 	armor_bar = ProgressBar.new()
 	armor_bar.position = Vector2(44, 866)
 	armor_bar.size = Vector2(220, 8)
@@ -617,6 +693,7 @@ func _build_hud() -> void:
 	hud.add_child(armor_bar)
 
 	# 右下：武器 / 弹药
+	_panel(hud, Vector2(1176, 780), Vector2(384, 112), Color(0.96, 0.76, 0.32), 0.50)
 	wpn_label = _lbl(hud, "", 18, Color(0.86, 0.89, 0.92), Vector2(1190, 790))
 	wpn_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	wpn_label.size = Vector2(366, 30)
@@ -629,6 +706,7 @@ func _build_hud() -> void:
 		Color(0.52, 0.56, 0.60), Vector2(1230, 876))
 
 	# 顶部：波次 / Dosh / 剩余
+	_panel(hud, Vector2(640, 18), Vector2(320, 84), Color(0.80, 0.16, 0.10), 0.50)
 	wave_label = _lbl(hud, "WAVE 1 / 10", 26, Color(0.96, 0.96, 0.96), Vector2(640, 26))
 	wave_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	wave_label.size = Vector2(320, 40)
@@ -637,6 +715,7 @@ func _build_hud() -> void:
 	zeds_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	zeds_label.size = Vector2(320, 26)
 	zeds_label.position = Vector2(640, 66)
+	_panel(hud, Vector2(1352, 20), Vector2(208, 72), Color(1.0, 0.76, 0.30), 0.46)
 	dosh_label = _lbl(hud, "£ 120", 30, Color(1.0, 0.80, 0.32), Vector2(1380, 30))
 	dosh_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	dosh_label.size = Vector2(180, 40)
@@ -644,6 +723,7 @@ func _build_hud() -> void:
 	_lbl(hud, "DOSH", 12, Color(0.60, 0.62, 0.66), Vector2(1460, 68))
 
 	# Zed-Time 槽
+	_panel(hud, Vector2(34, 22), Vector2(248, 54), Color(0.34, 0.66, 1.0), 0.46)
 	_lbl(hud, "ZED-TIME", 12, Color(0.56, 0.76, 1.0), Vector2(44, 30))
 	zt_bar = ProgressBar.new()
 	zt_bar.position = Vector2(44, 52)
@@ -659,10 +739,12 @@ func _build_hud() -> void:
 	zt_bar.add_theme_stylebox_override("fill", zfg)
 	hud.add_child(zt_bar)
 
-	banner = _lbl(hud, "", 54, Color(1.0, 0.86, 0.72), Vector2(400, 300))
+	# 横幅上移一点、缩小，避免大字正好压在中景 Zed 身上
+	banner = _lbl(hud, "", 42, Color(1.0, 0.86, 0.72), Vector2(400, 226))
+	banner.add_theme_font_override("font", font_body)
 	banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	banner.size = Vector2(800, 90)
-	banner.position = Vector2(400, 300)
+	banner.size = Vector2(800, 80)
+	banner.position = Vector2(400, 226)
 	killfeed = _lbl(hud, "", 16, Color(0.90, 0.84, 0.76), Vector2(1150, 100))
 	killfeed.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	killfeed.size = Vector2(400, 30)
@@ -671,34 +753,37 @@ func _build_hud() -> void:
 	dmg_dir_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	dmg_dir_label.size = Vector2(400, 36)
 	dmg_dir_label.position = Vector2(600, 392)
-	hint_label = _lbl(hud, "WASD 移动   鼠标瞄准 / 左键开火 / 右键机瞄   R 换弹   Shift 冲刺   E ZED-TIME   ESC 暂停",
-		17, Color(0.78, 0.82, 0.86), Vector2(300, 852))
+	# 底部常驻操作提示是最大的视觉噪音：缩短、压淡，开局 7 秒后淡出
+	hint_label = _lbl(hud, "WASD 移动   鼠标瞄准 / 左键开火   R 换弹   Shift 冲刺   E ZED-TIME",
+		15, Color(0.62, 0.68, 0.74), Vector2(300, 852))
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.size = Vector2(1000, 30)
 	hint_label.position = Vector2(300, 852)
 	# 小队面板：三人的名字 / 职业 / 细血条
-	_lbl(hud, "SQUAD / 小队", 12, Color(0.62, 0.70, 0.78), Vector2(44, 672))
+	_panel(hud, Vector2(34, 652), Vector2(252, 102), Color(0.36, 0.72, 0.62), 0.46, "left")
+	_lbl(hud, "SQUAD / 小队", 12, Color(0.68, 0.76, 0.82), Vector2(44, 668))
 	for i in range(KFAlly.defs().size()):
 		var ad: Dictionary = KFAlly.defs()[i]
 		var ay := 694.0 + i * 26.0
-		var nl := _lbl(hud, "%s  %s" % [ad["name"], ad["perk"]], 13,
+		var nl := _lbl(hud, "%s  %s" % [ad["name"], ad["perk"]], 14,
 			ad["col"], Vector2(44, ay))
 		var sqbg := ColorRect.new()
 		sqbg.color = Color(0.10, 0.12, 0.15)
-		sqbg.position = Vector2(44, ay + 18)
-		sqbg.size = Vector2(220, 4)
+		sqbg.position = Vector2(44, ay + 19)
+		sqbg.size = Vector2(220, 6)
 		hud.add_child(sqbg)
 		var sqbar := ColorRect.new()
 		sqbar.color = ad["col"]
-		sqbar.position = Vector2(44, ay + 18)
-		sqbar.size = Vector2(220, 4)
+		sqbar.position = Vector2(44, ay + 19)
+		sqbar.size = Vector2(220, 6)
 		hud.add_child(sqbar)
 		ally_panels.append({"name": nl, "bar": sqbar})
 	# BOSS 血条 + ZED-TIME 三职业能力条（和网页版 BossBar / ztAbilities 对齐）
-	boss_label = _lbl(hud, "", 20, Color(1.0, 0.42, 0.30), Vector2(500, 66))
+	# 顶部信息分层：波次面板 → BOSS 血条 → 三职业能力条，不再互相压字
+	boss_label = _lbl(hud, "", 20, Color(1.0, 0.42, 0.30), Vector2(500, 112))
 	boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	boss_label.size = Vector2(600, 30)
-	zt_ability_label = _lbl(hud, "", 16, Color(0.58, 0.86, 1.0), Vector2(450, 104))
+	zt_ability_label = _lbl(hud, "", 16, Color(0.58, 0.86, 1.0), Vector2(450, 148))
 	zt_ability_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	zt_ability_label.size = Vector2(700, 28)
 	# 开局就用真实武器数值刷新 HUD，不再显示硬编码的旧弹匣数
@@ -711,29 +796,44 @@ func _build_menu() -> void:
 	menu_layer = CanvasLayer.new()
 	menu_layer.layer = 20
 	add_child(menu_layer)
+	# 菜单不再是一整块黑幕：用实机封面做视觉主体，压冷色 + 暗角式遮罩
+	var cover := TextureRect.new()
+	cover.texture = load("res://cover.png")
+	cover.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	cover.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	cover.modulate = Color(0.52, 0.60, 0.72, 1.0)
+	menu_layer.add_child(cover)
 	var bg := ColorRect.new()
-	bg.color = Color(0.02, 0.025, 0.035, 0.86)
+	bg.color = Color(0.02, 0.025, 0.035, 0.58)
 	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_layer.add_child(bg)
+	var lower := ColorRect.new()
+	lower.color = Color(0.01, 0.015, 0.025, 0.34)
+	lower.position = Vector2(0, 440)
+	lower.size = Vector2(1600, 460)
+	menu_layer.add_child(lower)
 	var bar := ColorRect.new()
-	bar.color = Color(0.78, 0.10, 0.06, 0.92)
-	bar.position = Vector2(430, 300)
-	bar.size = Vector2(740, 4)
+	bar.color = Color(0.82, 0.14, 0.08, 0.95)
+	bar.position = Vector2(430, 306)
+	bar.size = Vector2(740, 3)
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_layer.add_child(bar)
-	menu_title = _lbl(menu_layer, "KILLING FLOOR 2", 76, Color(0.96, 0.96, 0.97), Vector2(300, 190))
+	menu_title = _lbl(menu_layer, "KILLING FLOOR 2", 84, Color(0.98, 0.97, 0.96), Vector2(300, 186))
 	menu_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu_title.size = Vector2(1000, 110)
-	menu_title.position = Vector2(300, 190)
-	menu_text = _lbl(menu_layer, "", 20, Color(0.74, 0.78, 0.82), Vector2(300, 330))
+	menu_title.size = Vector2(1000, 120)
+	menu_title.position = Vector2(300, 186)
+	menu_text = _lbl(menu_layer, "", 22, Color(0.88, 0.91, 0.94), Vector2(300, 330))
 	menu_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu_text.size = Vector2(1000, 220)
+	menu_text.size = Vector2(1000, 240)
 	menu_text.position = Vector2(300, 330)
-	menu_prompt = _lbl(menu_layer, "", 26, Color(1.0, 0.82, 0.42), Vector2(300, 610))
+	menu_text.add_theme_constant_override("line_separation", 12)
+	menu_prompt = _lbl(menu_layer, "", 28, Color(1.0, 0.84, 0.46), Vector2(300, 610))
 	menu_prompt.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	menu_prompt.size = Vector2(1000, 50)
+	menu_prompt.size = Vector2(1000, 56)
 	menu_prompt.position = Vector2(300, 610)
+	menu_prompt.add_theme_font_override("font", font_body)
 
 func _build_supply() -> void:
 	supply_layer = CanvasLayer.new()
@@ -741,32 +841,44 @@ func _build_supply() -> void:
 	supply_layer.visible = false
 	add_child(supply_layer)
 	var shade := ColorRect.new()
-	shade.color = Color(0.01, 0.015, 0.025, 0.76)
+	shade.color = Color(0.01, 0.015, 0.025, 0.70)
 	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	supply_layer.add_child(shade)
-	var title := _lbl(supply_layer, "WAVE CLEAR  ·  选择一项强化", 40,
-		Color(1.0, 0.88, 0.70), Vector2(300, 190))
+	var title := _lbl(supply_layer, "WAVE CLEAR  ·  选择一项强化", 42,
+		Color(1.0, 0.90, 0.74), Vector2(300, 176))
+	title.add_theme_font_override("font", font_body)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.size = Vector2(1000, 70)
-	title.position = Vector2(300, 190)
+	title.size = Vector2(1000, 76)
+	title.position = Vector2(300, 176)
+	var subtitle := _lbl(supply_layer, "ZED OUTBREAK  ·  每波仅可选一项  ·  战地采买不占选择", 17,
+		Color(0.62, 0.70, 0.78), Vector2(300, 252))
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.size = Vector2(1000, 30)
 	for i in range(SUPPLY.size()):
 		var c: Dictionary = SUPPLY[i]
 		var x := 130.0 + i * 460.0
 		var card := ColorRect.new()
-		card.color = c["col"]
-		card.color.a = 0.88
-		card.position = Vector2(x, 330)
-		card.size = Vector2(420, 300)
+		# 深色玻璃 + 强调色顶边，比三块纯色板更像正式界面
+		card.color = Color(0.045, 0.062, 0.085, 0.93)
+		card.position = Vector2(x, 320)
+		card.size = Vector2(420, 320)
 		supply_layer.add_child(card)
 		supply_cards.append(card)
-		var num := _lbl(card, str(i + 1), 54, Color(1, 1, 1, 0.85), Vector2(24, 18))
-		var head := _lbl(card, str(c["title"]), 24, Color(1, 1, 1), Vector2(24, 96))
-		head.size = Vector2(372, 60)
-		var body := _lbl(card, str(c["desc"]), 17, Color(0.92, 0.93, 0.94), Vector2(24, 170))
+		var edge := ColorRect.new()
+		edge.color = c["col"]
+		edge.position = Vector2.ZERO
+		edge.size = Vector2(420, 5)
+		card.add_child(edge)
+		var num := _lbl(card, str(i + 1), 64, c["col"], Vector2(24, 16))
+		var head := _lbl(card, str(c["title"]), 26, Color(0.98, 0.98, 0.99), Vector2(24, 108))
+		head.size = Vector2(372, 50)
+		var body := _lbl(card, str(c["desc"]), 19, Color(0.90, 0.93, 0.96), Vector2(24, 182))
 		body.size = Vector2(372, 100)
-	supply_tip = _lbl(supply_layer, "", 18,
-		Color(0.70, 0.74, 0.78), Vector2(300, 690))
+		body.add_theme_constant_override("line_separation", 8)
+		_lbl(card, "按 %d 选择" % (i + 1), 17, c["col"], Vector2(24, 276))
+	supply_tip = _lbl(supply_layer, "", 20,
+		Color(0.92, 0.84, 0.62), Vector2(300, 690))
 	supply_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	supply_tip.size = Vector2(1000, 40)
 	supply_tip.position = Vector2(300, 690)
@@ -883,6 +995,7 @@ func _resume() -> void:
 
 func _start_game() -> void:
 	_resume()
+	hint_t = 0.0
 	_start_wave(1)
 
 func restart() -> void:
@@ -955,6 +1068,11 @@ func _update_hud(rt: float = 0.016) -> void:
 	if hp_label == null:
 		return
 	hp_label.text = str(int(player.hp))
+	# 操作提示只在开局露一会儿，之后让画面干净
+	if running:
+		hint_t += rt
+	if hint_label != null:
+		hint_label.modulate.a = clampf(1.0 - maxf(0.0, hint_t - 7.0) / 2.0, 0.0, 1.0)
 	armor_bar.value = player.armor
 	zt_bar.value = zt_charge
 	dosh_label.text = "£ %d" % dosh
@@ -1932,12 +2050,49 @@ func _zed_has_pbr(z) -> bool:
 			return true
 	return false
 
-func _zed_overrides_ok(z) -> bool:
-	if z.char_meshes.is_empty():
-		return false
-	for m in z.char_meshes:
-		if m.material_override == null:
+func _zed_multicolor(z) -> bool:
+	var seen := {}
+	for surfaces in z.base_mats:
+		for m in surfaces:
+			if m != null:
+				seen[m] = true
+	return seen.size() >= 3
+
+func _art_models_ok() -> bool:
+	for id in ["street_lamp_01", "metal_tool_chest", "WetFloorSign_01", "trashbag"]:
+		if not ResourceLoader.exists("res://assets/models/%s/%s.gltf" % [id, id]):
 			return false
+	return true
+
+func _art_textures_ok() -> bool:
+	for id in ["asphalt_03", "metal_grate_rusty"]:
+		for ch in ["diff", "nor_gl", "arm"]:
+			if not ResourceLoader.exists("res://assets/textures/%s_%s.jpg" % [id, ch]):
+				return false
+	return true
+
+func _viewmodel_tinted() -> bool:
+	for m in player.gun_models[0].find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var mat := mi.get_surface_override_material(0)
+		if mat is StandardMaterial3D:
+			var c: Color = (mat as StandardMaterial3D).albedo_color
+			if (c.r + c.g + c.b) / 3.0 < 0.55:
+				return true
+	return false
+
+func _zed_overrides_ok(z) -> bool:
+	if z.char_meshes.is_empty() or z.base_mats.size() != z.char_meshes.size():
+		return false
+	for i in range(z.char_meshes.size()):
+		var m := z.char_meshes[i] as MeshInstance3D
+		if m.mesh == null or m.material_override != null:
+			return false
+		for si in range(m.mesh.get_surface_count()):
+			if m.get_surface_override_material(si) == null:
+				return false
 	return true
 
 func _allies_have_models() -> bool:
@@ -1989,7 +2144,13 @@ func _selftest() -> void:
 		and (sky.sky_material as PanoramaSkyMaterial).panorama != null)
 	check.call("pbr arm channels", ground_mat.roughness_texture != null
 		and ground_mat.ao_texture != null and ground_mat.metallic_texture != null)
-	check.call("fonts loaded", font != null)
+	check.call("fonts loaded", font != null and font_body != null)
+	# 美术资源与调色的回归护栏
+	check.call("2k hdri in use", (sky.sky_material as PanoramaSkyMaterial).panorama != null
+		and (sky.sky_material as PanoramaSkyMaterial).panorama.get_width() >= 2048)
+	check.call("art-pass models present", _art_models_ok())
+	check.call("art-pass textures present", _art_textures_ok())
+	check.call("viewmodel cool tint", _viewmodel_tinted())
 	check.call("menu built", menu_layer != null and menu_title != null)
 	check.call("supply ui built", supply_layer != null and supply_cards.size() == 3
 		and not supply_layer.visible)
@@ -2014,6 +2175,7 @@ func _selftest() -> void:
 	# material_override 写 null 会让 Vulkan renderer 每帧刷 "Parameter material is null"
 	check.call("zed material overrides never null", _zed_overrides_ok(z)
 		and z.base_mats.size() == z.char_meshes.size() and z.corpse_mat != null)
+	check.call("zed keeps modular surface colors", _zed_multicolor(z))
 	check.call("5 modular cc0 character models", _all_char_models_exist())
 	check.call("17-clip skeleton", z.anim != null and z.anim.get_animation_list().size() >= 16)
 	check.call("3 pbr character texture sets", _all_char_textures_exist())
@@ -2032,7 +2194,7 @@ func _selftest() -> void:
 	z.hit(9999.0, true, z.global_position + Vector3(0, 1, 0))
 	check.call("zed dies", z.dead)
 	check.call("corpse uses dark material", z.char_meshes.size() > 0
-		and z.char_meshes[0].material_override == z.corpse_mat
+		and z.char_meshes[0].get_surface_override_material(0) == z.corpse_mat
 		and not z.marked and z.flash == 0.0)
 	check.call("dosh awarded", dosh > 120)
 	var hp0: float = player.hp
