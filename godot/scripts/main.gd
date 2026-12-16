@@ -97,6 +97,9 @@ var menu_layer: CanvasLayer
 var menu_title: Label
 var menu_text: Label
 var menu_prompt: Label
+var supply_tip: Label
+var supply_bought := false
+const FIELD_COST := 250
 
 # ============================ 生命周期 ============================
 
@@ -762,15 +765,44 @@ func _build_supply() -> void:
 		head.size = Vector2(372, 60)
 		var body := _lbl(card, str(c["desc"]), 17, Color(0.92, 0.93, 0.94), Vector2(24, 170))
 		body.size = Vector2(372, 100)
-	var tip := _lbl(supply_layer, "按 1 / 2 / 3 或点击卡片选择 · 下一波即将开始", 18,
+	supply_tip = _lbl(supply_layer, "", 18,
 		Color(0.70, 0.74, 0.78), Vector2(300, 690))
-	tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	tip.size = Vector2(1000, 40)
-	tip.position = Vector2(300, 690)
+	supply_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	supply_tip.size = Vector2(1000, 40)
+	supply_tip.position = Vector2(300, 690)
+
+func _refresh_supply_tip() -> void:
+	if supply_tip == null:
+		return
+	var buy := "按 F 花 £%d 补给弹药 + 装甲" % FIELD_COST
+	if supply_bought:
+		buy = "本波战地采买已完成"
+	elif dosh < FIELD_COST:
+		buy = "DOSH 不足 £%d" % FIELD_COST
+	supply_tip.text = "按 1 / 2 / 3 或点击卡片选择  ·  " + buy + "  ·  DOSH £%d" % dosh
+
+func _buy_field_supply() -> void:
+	if not supply_open or supply_bought:
+		return
+	if dosh < FIELD_COST:
+		feed("DOSH 不足 · 需要 £%d" % FIELD_COST)
+		play_sfx("switch")
+		return
+	dosh -= FIELD_COST
+	supply_bought = true
+	# refill() 会把装甲重置成 75：满甲玩家买补给反而掉到 115，先把装甲留住
+	var kept_armor: float = player.armor
+	player.refill()
+	player.armor = minf(150.0, maxf(kept_armor, 75.0) + 40.0)
+	feed("战地采买 · 弹药 / 生命补满 / 装甲 +40")
+	play_sfx("reload")
+	_refresh_supply_tip()
 
 func _show_supply() -> void:
 	supply_open = true
+	supply_bought = false
 	supply_layer.visible = true
+	_refresh_supply_tip()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	show_banner("WAVE %d CLEAR" % wave, 2.0)
 	play_sfx("zt")
@@ -783,13 +815,17 @@ func _choose_supply(i: int) -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 	match i:
 		0:
-			damage_mul += 0.18
+			# 原本每波无上限 +0.18，10 波能叠到 2.6x，越打越无聊；改成递减并封顶
+			damage_mul = minf(1.30, damage_mul + maxf(0.04, 0.16 - (damage_mul - 1.0) * 0.35))
 			feed("已装配高压弹 · 伤害 x%.2f" % damage_mul)
 		1:
 			player.armor = minf(150.0, player.armor + 50.0)
 			feed("装甲板已安装 · ARMOR %d" % int(player.armor))
 		_:
+			# 同样别让「补给」把已经攒到 150 的装甲洗回 75
+			var kept_armor: float = player.armor
 			player.refill()
+			player.armor = maxf(kept_armor, 75.0)
 			player.heal(35.0)
 			zt_charge = minf(100.0, zt_charge + 30.0)
 			feed("野战补给已领取 · 弹药与生命补满")
@@ -869,6 +905,8 @@ func _input(event: InputEvent) -> void:
 				_choose_supply(1)
 			elif sk.physical_keycode == KEY_3:
 				_choose_supply(2)
+			elif sk.physical_keycode == KEY_F:
+				_buy_field_supply()
 		elif event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
 			var mp: Vector2 = (event as InputEventMouseButton).position
 			for i in range(supply_cards.size()):
@@ -1081,7 +1119,9 @@ func _spawn_one() -> void:
 	var kind: String = queue.pop_front()
 	var z = Zed.new()
 	var a := randf() * TAU
-	var r := randf_range(19.0, 28.0)
+	# 原来在 19~28m 外刷怪，加上慢速追击后玩家永远只能看到远处几个小点；
+	# 收进 12~20m，让 Zed 真正进入视野、形成波次压迫
+	var r := randf_range(12.0, 20.0)
 	var p := Vector3(clampf(player.global_position.x + cos(a) * r, -ARENA + 3, ARENA - 3),
 		0.1,
 		clampf(player.global_position.z + sin(a) * r, -ARENA + 3, ARENA - 3))
@@ -1110,7 +1150,9 @@ func _update_wave(rt: float) -> void:
 		spawn_timer -= rt
 		if queue.size() > 0 and spawn_timer <= 0.0 and alive_zeds() < 16:
 			_spawn_one()
-			spawn_timer = randf_range(0.45, 1.15)
+			# 后期刷怪节奏收紧，避免 20 只怪排成一条慢慢滴的队列
+			var pace := clampf(1.0 - float(wave - 1) * 0.06, 0.55, 1.0)
+			spawn_timer = randf_range(0.42, 1.0) * pace
 		if queue.is_empty() and alive_zeds() == 0:
 			wave_active = false
 			trader_timer = 0.0
@@ -1549,6 +1591,10 @@ func _liveplay() -> void:
 			break
 		# --- 补给界面：真实按键做三选一 ---
 		if supply_open:
+			# 试玩机器人也要花掉溢出的 DOSH，否则经济闭环根本没被走到
+			if dosh >= FIELD_COST + 60:
+				_buy_field_supply()
+				events.append("%.1fs field supply (dosh %d)" % [el, dosh])
 			var pick := (live_round + wave) % 3 + 1
 			_choose_supply(pick - 1)
 			events.append("%.1fs supply pick %d (wave %d)" % [el, pick, wave])
@@ -1758,6 +1804,14 @@ func _playtest() -> void:
 	for i in range(36):
 		await get_tree().physics_frame
 	check.call("ally autonomously engages", a0.shots > 0)
+	# 把队友硬塞到准星前 1m，验证编队逻辑会把他推回侧后方，不糊住视野
+	var fwd0 := Vector3(-sin(player.yaw), 0, -cos(player.yaw))
+	a0.global_position = player.global_position + fwd0 * 1.0
+	for i in range(40):
+		await get_tree().physics_frame
+	var rel0: Vector3 = a0.global_position - player.global_position
+	rel0.y = 0.0
+	check.call("allies stay behind the crosshair", rel0.dot(fwd0) < 0.5 and rel0.length() > 2.0)
 	# Zed 打中队友时扣的是队友血，不是玩家血
 	var ph: float = player.hp
 	var ah: float = a0.hp
@@ -1817,6 +1871,32 @@ func _playtest() -> void:
 	_show_supply()
 	_choose_supply(2)
 	check.call("supply refills kit", player.ammo[0] == 20 and zt_charge > 0.0)
+	# 波间经济闭环：DOSH 要能花掉，且补给不能把攒到 150 的装甲洗回 75
+	_show_supply()
+	player.armor = 150.0
+	player.ammo[0] = 2
+	dosh = FIELD_COST + 80
+	_buy_field_supply()
+	check.call("field supply spends dosh", supply_bought and dosh == 80
+		and player.ammo[0] == 20 and player.armor >= 150.0)
+	var d1 := dosh
+	_buy_field_supply()
+	check.call("field supply once per wave", dosh == d1
+		and supply_tip.text.contains("已完成"))
+	_show_supply()
+	dosh = 40
+	_buy_field_supply()
+	check.call("field supply needs dosh", not supply_bought and dosh == 40
+		and supply_tip.text.contains("不足"))
+	_show_supply()
+	player.armor = 150.0
+	_choose_supply(2)
+	check.call("field kit keeps armor", player.armor >= 150.0)
+	# 高压弹递减并封顶，10 波后不会叠成碾压
+	for i in range(8):
+		_show_supply()
+		_choose_supply(0)
+	check.call("damage growth capped", damage_mul <= 1.30 and damage_mul >= 1.0)
 	on_player_hurt(player.global_position + Vector3(4, 0, 0))
 	check.call("damage direction hint", dmg_dir_label.text != "" and dmg_dir_t > 0.0)
 	on_zed_killed(z, false)
@@ -1851,6 +1931,14 @@ func _zed_has_pbr(z) -> bool:
 				and mat.roughness_texture != null:
 			return true
 	return false
+
+func _zed_overrides_ok(z) -> bool:
+	if z.char_meshes.is_empty():
+		return false
+	for m in z.char_meshes:
+		if m.material_override == null:
+			return false
+	return true
 
 func _allies_have_models() -> bool:
 	for a in allies:
@@ -1923,6 +2011,9 @@ func _selftest() -> void:
 	# 本轮用户反馈的 4 个问题的回归护栏：朝向 / 队友 / 美术资源
 	check.call("zed faces player (180 root yaw)", absf(z.root_vis.rotation.y - PI) < 0.001)
 	check.call("zed character pbr overlay", _zed_has_pbr(z))
+	# material_override 写 null 会让 Vulkan renderer 每帧刷 "Parameter material is null"
+	check.call("zed material overrides never null", _zed_overrides_ok(z)
+		and z.base_mats.size() == z.char_meshes.size() and z.corpse_mat != null)
 	check.call("5 modular cc0 character models", _all_char_models_exist())
 	check.call("17-clip skeleton", z.anim != null and z.anim.get_animation_list().size() >= 16)
 	check.call("3 pbr character texture sets", _all_char_textures_exist())
@@ -1940,6 +2031,9 @@ func _selftest() -> void:
 	check.call("zed takes damage", z.hp < before)
 	z.hit(9999.0, true, z.global_position + Vector3(0, 1, 0))
 	check.call("zed dies", z.dead)
+	check.call("corpse uses dark material", z.char_meshes.size() > 0
+		and z.char_meshes[0].material_override == z.corpse_mat
+		and not z.marked and z.flash == 0.0)
 	check.call("dosh awarded", dosh > 120)
 	var hp0: float = player.hp
 	hurt_player(10.0, Vector3(0, 0, 0))

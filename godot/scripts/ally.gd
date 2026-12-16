@@ -251,6 +251,19 @@ func _physics_process(delta: float) -> void:
 		_play_clip("Run" if dist > 4.0 else "Walk")
 	else:
 		_play_clip("Idle")
+	# 队友只允许待在侧后方：玩家急退/急转时编队跟随会被甩到准星前，
+	# 1.75m 高的模型贴脸会把整个画面糊住，比少一个队友糟得多
+	var rel := global_position - player.global_position
+	rel.y = 0.0
+	var ahead := rel.dot(fwd)
+	if ahead > -0.8 or rel.length() < 2.1:
+		var side_sign := 1.0 if float(slot.x) >= 0.0 else -1.0
+		var safe := player.global_position - fwd * maxf(2.6, absf(float(slot.z)) * 0.7) \
+			+ right * (1.8 * side_sign)
+		safe.y = 0.0
+		var k := clampf(delta * 7.0, 0.0, 1.0)
+		global_position.x = lerpf(global_position.x, safe.x, k)
+		global_position.z = lerpf(global_position.z, safe.z, k)
 	# 索敌与转向：每人的反应延迟与节奏不同
 	react_t -= delta
 	if react_t <= 0.0:

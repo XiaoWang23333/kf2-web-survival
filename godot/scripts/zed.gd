@@ -47,7 +47,11 @@ var phase := 0.0
 var skin_mat: StandardMaterial3D
 var flash_mat: StandardMaterial3D
 var scan_mat: StandardMaterial3D
+var corpse_mat: StandardMaterial3D
 var eye_mat: StandardMaterial3D
+# 每个 mesh 自己的「常态材质」，material_override 在有效材质之间切换，
+# 永不写 null：Godot 4.7 对 null override 会每帧刷 material_* 报错。
+var base_mats: Array[Material] = []
 var marked := false
 var head_area: Area3D
 var root_vis: Node3D
@@ -92,10 +96,15 @@ func _build_model() -> void:
 	skin_mat.rim_enabled = true
 	skin_mat.rim = 0.28
 	skin_mat.rim_tint = 0.60
-	flash_mat = _mat(Color(1.0, 0.86, 0.82), 0.7)
+	# 受击闪一下偏红的血光，不是粉白色；尸体用暗色材质，避免死后仍发光
+	flash_mat = _mat(Color(0.82, 0.30, 0.24), 0.72)
 	flash_mat.emission_enabled = true
-	flash_mat.emission = Color(0.9, 0.5, 0.45)
-	flash_mat.emission_energy_multiplier = 0.8
+	flash_mat.emission = Color(0.55, 0.08, 0.05)
+	flash_mat.emission_energy_multiplier = 0.45
+	corpse_mat = _mat(Color(0.20, 0.17, 0.16), 0.96)
+	corpse_mat.rim_enabled = true
+	corpse_mat.rim = 0.12
+	corpse_mat.rim_tint = 0.30
 	# ZED-TIME / REYES 的 SCAN 标记：整只 Zed 泛冷蓝轮廓光，和网页版一致
 	scan_mat = _mat(Color(0.34, 0.62, 1.0), 0.55)
 	scan_mat.emission_enabled = true
@@ -122,14 +131,16 @@ func _build_model() -> void:
 			var m := mi as MeshInstance3D
 			if m.mesh == null:
 				continue
+			var first_mat: Material = null
 			for si in range(m.mesh.get_surface_count()):
 				var src := m.mesh.surface_get_material(si) as StandardMaterial3D
 				if src == null:
 					continue
 				var mat := src.duplicate() as StandardMaterial3D
-				mat.albedo_color = src.albedo_color.lerp(Color(1, 1, 1), 0.52)
+				# 之前冲白 52% 让 Zed 在雨夜里变成发光的粉白玩偶；保住暗色类型分色
+				mat.albedo_color = src.albedo_color.lerp(Color(1, 1, 1), 0.20)
 				mat.albedo_color = mat.albedo_color.lerp(
-					mat.albedo_color * (def["tint"] * 2.2), 0.24)
+					mat.albedo_color * (def["tint"] * 2.0), 0.44)
 				var base := "res://assets/textures/" + tex_ids[mat_i % tex_ids.size()] + "_"
 				mat_i += 1
 				var dt: Texture2D = load(base + "diff.jpg")
@@ -146,12 +157,18 @@ func _build_model() -> void:
 					mat.roughness_texture = at
 					mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
 					mat.roughness = 0.92
-				# 雨夜里靠轮廓光把 Zed 从背景里拉出来，避免糊成一团暗色
+				# 雨夜里靠轮廓光把 Zed 从背景里拉出来，但别亮到像发光玩具
 				mat.rim_enabled = true
-				mat.rim = 0.62
-				mat.rim_tint = 0.85
+				mat.rim = 0.34
+				mat.rim_tint = 0.55
 				m.set_surface_override_material(si, mat)
+				if first_mat == null:
+					first_mat = mat
 			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if first_mat == null:
+				first_mat = skin_mat
+			base_mats.append(first_mat)
+			m.material_override = first_mat
 			char_meshes.append(m)
 		for ap in char_model.find_children("*", "AnimationPlayer", true, false):
 			anim = ap as AnimationPlayer
@@ -222,11 +239,12 @@ func _physics_process(delta: float) -> void:
 		var k := clampf(dead_t / 0.42, 0.0, 1.0)
 		root_vis.rotation.x = (-0.32 if crawl else -1.42) * k
 		root_vis.rotation.z = (0.16 if crawl else 0.30) * k
-		root_vis.position.y = 0.0
 		if eye_l != null:
 			eye_l.visible = false
 			eye_r.visible = false
-		if dead_t > 6.0:
+		# 尸体沉入地面，不再留一地发光玩偶挡视野
+		root_vis.position.y = -maxf(0.0, dead_t - 1.4) * 0.24
+		if dead_t > 4.2:
 			queue_free()
 		return
 	if player == null or main == null or not main.running:
@@ -248,9 +266,10 @@ func _physics_process(delta: float) -> void:
 		_play_clip("Punch")
 	else:
 		var sp := float(def["speed"])
-		# 远距离追击加速：玩家 4.9 m/s，Zed 若始终更慢就能无限风筝，波次没有压迫感
+		# 远距离追击加速：玩家 4.9 m/s，原来的 1.35x 让慢怪永远追不上，
+		# 全程 14~23m 放风筝、屏幕里空空如也。提到 1.9x 才能形成真正的 Zed 潮
 		if d > 10.0:
-			sp *= 1.35
+			sp *= 1.90
 		velocity.x = dir.x * sp
 		velocity.z = dir.z * sp
 		# Slasher 斜向折线冲刺，避免一条直线冲到准星上被白给
@@ -284,17 +303,16 @@ func _physics_process(delta: float) -> void:
 		global_position.x = player.global_position.x + push.x
 		global_position.z = player.global_position.z + push.y
 	phase += delta
-	# 受击白闪（材质覆盖到单 mesh 上，恢复时换回类型染色材质）
-	if char_meshes.size() > 0:
-		# null = 回到各自的分色材质；受击白闪 / SCAN 冷蓝标记优先
-		var want: Material = null
+	# 材质覆盖始终在有效材质之间切换，绝不写 null（Godot 会刷 material_* 报错）
+	for i in range(char_meshes.size()):
+		var m := char_meshes[i] as MeshInstance3D
+		var want: Material = base_mats[i] if i < base_mats.size() else skin_mat
 		if flash > 0.05:
 			want = flash_mat
 		elif marked:
 			want = scan_mat
-		for m in char_meshes:
-			if m.material_override != want:
-				m.material_override = want
+		if m.material_override != want:
+			m.material_override = want
 	if eye_l != null:
 		var pulse := 0.9 + sin(phase * 3.0) * 0.1
 		eye_mat.emission_energy_multiplier = 2.8 * pulse
@@ -326,6 +344,12 @@ func die(head: bool) -> void:
 	if dead:
 		return
 	dead = true
+	# 死亡瞬间清掉受击白闪 / SCAN 冷蓝，并换成暗色尸体材质：
+	# 之前 flash 在 dead 分支里不衰减，尸体会永远保持粉白发光状态
+	flash = 0.0
+	marked = false
+	for m in char_meshes:
+		m.material_override = corpse_mat
 	collision_layer = 0
 	head_area.collision_layer = 0
 	velocity = Vector3.ZERO
