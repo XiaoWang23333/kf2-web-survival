@@ -34,6 +34,9 @@ var liveplay_mode := false
 var live_out := "C:/Users/sinwang/WorkBuddy/2026-12-02-15-01-12/kf2-web/godot/_work/liveplay"
 var live_round := 1
 var live_seconds := 45.0
+var inputprobe_mode := false
+var inputprobe_out := ""
+var probe_events: Array[String] = []
 var charprobe_mode := false
 var running: bool = false
 var menu_mode: String = "start"
@@ -108,6 +111,9 @@ func _ready() -> void:
 			live_round = int(a.substr(8))
 		if a.begins_with("--seconds="):
 			live_seconds = float(a.substr(10))
+		if a.begins_with("--inputprobe="):
+			inputprobe_mode = true
+			inputprobe_out = a.substr(13)
 	_setup_world()
 	_build_arena()
 	_build_player()
@@ -115,6 +121,7 @@ func _ready() -> void:
 	_build_sfx()
 	_build_menu()
 	_build_supply()
+	_make_ui_passthrough()
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	var menu_shot := false
 	var supply_shot := false
@@ -150,6 +157,58 @@ func _ready() -> void:
 		_show_menu("start")
 	print("GODOT KF2 READY wave=", wave, " zeds=", zeds.size(), " assets=", 10)
 	await _capture()
+	if inputprobe_mode:
+		await _inputprobe()
+
+func probe(s: String) -> void:
+	if inputprobe_mode:
+		probe_events.append(s)
+
+# 捕获鼠标时指针被固定在屏幕中心，而准星的 5 个 ColorRect / 各种 Label 默认
+# MOUSE_FILTER_STOP，正好盖住中心，会把 MouseMotion 与 MouseButton 全吞掉，
+# 玩家因此转不了视角也开不了枪。HUD/菜单/补给一律只显示不拦截输入；
+# 菜单与补给卡片的点击在 _input 层用坐标判断，本就不依赖 GUI 命中。
+func _all_ui_passthrough() -> bool:
+	for layer in [hud, menu_layer, supply_layer]:
+		if layer == null:
+			continue
+		for n in layer.find_children("*", "Control", true, false):
+			if (n as Control).mouse_filter != Control.MOUSE_FILTER_IGNORE:
+				return false
+	return true
+
+func _make_ui_passthrough() -> void:
+	for layer in [hud, menu_layer, supply_layer]:
+		if layer == null:
+			continue
+		for n in layer.find_children("*", "Control", true, false):
+			(n as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _inputprobe() -> void:
+	# 真·输入链路探针：真实窗口、真实 OS 输入，记录每一层收到的事件与游戏状态
+	var f := FileAccess.open(inputprobe_out, FileAccess.WRITE)
+	var t0 := Time.get_ticks_msec()
+	var last := 0.0
+	while (Time.get_ticks_msec() - t0) < 28000:
+		await get_tree().process_frame
+		var el := float(Time.get_ticks_msec() - t0) / 1000.0
+		if el - last < 0.25:
+			continue
+		last = el
+		if f == null:
+			continue
+		f.store_line("STATE %.2f running=%s menu=%s focus=%s mousemode=%d yaw=%.3f pitch=%.3f firing=%s ammo=%d hp=%.0f wpn=%d wave=%d kills=%d pos=(%.1f,%.1f)" % [
+			el, str(running), menu_mode, str(DisplayServer.window_is_focused()),
+			Input.get_mouse_mode(), player.yaw, player.pitch, str(player.firing),
+			player.ammo[player.cur], player.hp, player.cur, wave, kills,
+			player.global_position.x, player.global_position.z])
+		for e in probe_events:
+			f.store_line("EV %.2f %s" % [el, e])
+		probe_events.clear()
+		f.flush()
+	if f != null:
+		f.close()
+	get_tree().quit()
 
 func _process(delta: float) -> void:
 	t = Time.get_ticks_msec() / 1000.0
@@ -685,9 +744,15 @@ func _show_menu(mode: String) -> void:
 	menu_layer.visible = true
 	hud.visible = false
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	# running=false 后 _unhandled_input 会直接 return，松键事件收不到；
+	# 主动清掉扳机/机瞄状态，否则暂停或重开后会自动持续开火
+	if player != null:
+		player.firing = false
+		player.pressed = false
+		player.ads = false
 	if mode == "start":
 		menu_title.text = "KILLING FLOOR 2"
-		menu_text.text = "ZED OUTBREAK  ·  GODOT EDITION\n雨夜实验场 · 10 波生存 · 5 类 Zed\n\nWASD 移动   鼠标瞄准 / 左键开火   右键机瞄   R 换弹\n1 / 2 / 3 或滚轮换枪   Shift 冲刺   Space 跳跃   F 手电\n连续爆头蓄满 ZED-TIME，按 E 让世界慢下来   ESC 暂停"
+		menu_text.text = "ZED OUTBREAK  ·  GODOT EDITION\n雨夜实验场 · 10 波生存 · 5 类 Zed\n\nWASD 移动   鼠标瞄准 / 左键开火   右键机瞄   R 换弹\n1 / 2 / 3 或滚轮换枪   Shift 冲刺   Space 跳跃   F 手电\n命中与爆头蓄满 ZED-TIME，按 E 让世界慢下来   ESC 暂停"
 		menu_prompt.text = "点击画面或按 ENTER 开始"
 	elif mode == "pause":
 		menu_title.text = "PAUSED"
@@ -718,6 +783,7 @@ func restart() -> void:
 	get_tree().reload_current_scene()
 
 func _input(event: InputEvent) -> void:
+	probe("_input " + event.get_class())
 	if shot_mode or selftest_mode:
 		return
 	if supply_open:
@@ -886,7 +952,8 @@ func play_sfx(name: String) -> void:
 
 func _wave_list(n: int) -> Array[String]:
 	var q: Array[String] = []
-	var base := 6 + n * 3
+	# 第一波给 7 只而不是 9 只：真人刚上手要有适应鼠标与后坐力的窗口
+	var base := 4 + n * 3
 	for i in range(base):
 		var r := randf()
 		if n <= 2:
@@ -1414,6 +1481,7 @@ func _playtest() -> void:
 	for i in range(4):
 		await get_tree().process_frame
 	check.call("game starts", running and wave == 1)
+	check.call("ui passthrough during play", _all_ui_passthrough())
 	# 无头模式没有窗口，无法真正捕获鼠标；只验证已发起捕获请求
 	check.call("mouse capture requested", Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
 		or DisplayServer.get_name() == "headless")
@@ -1501,6 +1569,8 @@ func _selftest() -> void:
 	check.call("world environment", world_env != null and env.fog_enabled)
 	check.call("player + camera", player != null and player.cam != null)
 	check.call("hud built", hud != null and hp_label != null)
+	# 回归护栏：HUD/菜单/补给的任何 Control 都不许拦截真实鼠标输入
+	check.call("ui passthrough for mouse", _all_ui_passthrough())
 	check.call("poly haven model loaded", _place("Barrel_01", Vector3(0, -50, 0), 0, 1) != null)
 	check.call("poly haven hdri sky", env.background_mode == Environment.BG_SKY
 		and (sky.sky_material as PanoramaSkyMaterial).panorama != null)

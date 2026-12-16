@@ -203,6 +203,8 @@ func cycle(dir: int) -> void:
 	main.play_sfx("switch")
 
 func _unhandled_input(event: InputEvent) -> void:
+	if main.inputprobe_mode:
+		main.probe("_unhandled " + event.get_class())
 	if main.shot_mode or main.selftest_mode or not main.running:
 		return
 	if event is InputEventMouseMotion and Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED:
