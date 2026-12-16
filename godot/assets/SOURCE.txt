@@ -2,8 +2,10 @@ Art asset sources / licences (only files actually shipped in this repo are liste
 exact asset ids and per-model file lists live in SOURCE.json)
 
 Poly Haven (https://polyhaven.com/license) - CC0 1.0 Universal / public domain, 1k variants
-  Textures: asphalt_01, concrete_block_wall, rusty_metal_02, metal_plate, dirty_concrete
-            (diffuse / nor_gl / arm: R=AO, G=roughness, B=metallic)
+  Scene textures: asphalt_01, concrete_block_wall, rusty_metal_02, metal_plate, dirty_concrete
+  Character textures: brown_mud, denim_fabric, brown_leather
+                  (diffuse / nor_gl / arm: R=AO, G=roughness, B=metallic;
+                   character materials use diffuse + normal + ARM-roughness)
   HDRI:     dresden_station_night (PanoramaSkyMaterial + image-based ambient)
   Models:   Barrel_01, wooden_military_crate, hanging_industrial_lamp, modular_pipes,
             ammo_box, medical_box, concrete_road_barrier, propane_tank,
@@ -11,13 +13,22 @@ Poly Haven (https://polyhaven.com/license) - CC0 1.0 Universal / public domain, 
             (glTF + .bin + dependency textures)
   Weapon viewmodels: bolt_action_rifle_7_62, service_pistol, machete
 
-Quaternius "Animated Zombie Pack" (https://quaternius.com) - CC0 1.0
-  via codepawl/quaternius-glb on Hugging Face; assets/characters/Zombie.glb, ZombieSmooth.glb
-  Clips: ZombieAttack, ZombieBite, ZombieCrawl, ZombieIdle, ZombieRun, ZombieWalk
+Quaternius "Ultimate Animated Character Pack" (https://quaternius.com) - CC0 1.0
+  GLB variants exported with three.js GLTFExporter via the Cinevva free animation
+  library (https://cinevva.com/tools/animations); clips come from the Quaternius
+  Universal Animation Library, also CC0. No attribution required.
+  assets/characters/Zombie_Male.glb, Zombie_Female.glb,
+                    Soldier_Male.glb, Soldier_Female.glb, BlueSoldier_Male.glb
+  Used for: 5 Zed classes (Zombie_Male / Zombie_Female + type tint/scale)
+            and 3 AI teammates (Soldier_Male / BlueSoldier_Male / Soldier_Female)
+  Clips (17): Death, Defeat, Idle, Jump, PickUp, Punch, RecieveHit, Roll, Run,
+              Run_Carry, Shoot_OneHanded, SitDown, StandUp, SwordSlash, Victory,
+              Walk, Walk_Carry
 
 ZCOOL QingKe HuangYou (Google Fonts) - SIL Open Font License 1.1
   assets/fonts/ZCOOLQingKeHuangYou-Regular.ttf
 
-Earlier extracted/untextured GLBs and single-channel jpg textures, plus simhei.ttf,
-were removed. Unused downloads (courtyard_night HDRI, old_gas_mask, ZombiePolyPizza)
+Earlier extracted/untextured GLBs, single-channel jpg textures, simhei.ttf, and the
+superseded "Animated Zombie Pack" (Zombie.glb / ZombieSmooth.glb) were removed.
+Unused downloads (courtyard_night HDRI, old_gas_mask, candidate character packs)
 are not shipped and are therefore excluded from the lists above.

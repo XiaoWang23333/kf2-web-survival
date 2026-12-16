@@ -40,6 +40,33 @@
     "dirty_concrete_nor_gl.jpg",
     "dirty_concrete_arm.jpg"
    ]
+  },
+  "brown_mud": {
+   "id": "brown_mud",
+   "files": [
+    "brown_mud_diff.jpg",
+    "brown_mud_nor_gl.jpg",
+    "brown_mud_arm.jpg"
+   ],
+   "usage": "character surface overlay (1k PBR)"
+  },
+  "denim_fabric": {
+   "id": "denim_fabric",
+   "files": [
+    "denim_fabric_diff.jpg",
+    "denim_fabric_nor_gl.jpg",
+    "denim_fabric_arm.jpg"
+   ],
+   "usage": "character surface overlay (1k PBR)"
+  },
+  "brown_leather": {
+   "id": "brown_leather",
+   "files": [
+    "brown_leather_diff.jpg",
+    "brown_leather_nor_gl.jpg",
+    "brown_leather_arm.jpg"
+   ],
+   "usage": "character surface overlay (1k PBR)"
   }
  },
  "hdris": {
@@ -166,18 +193,44 @@
   }
  },
  "characters": {
-  "license": "CC0 1.0 (Quaternius / Animated Zombie Pack, via codepawl/quaternius-glb on Hugging Face)",
+  "license": "CC0 1.0 Universal - Quaternius Ultimate Animated Character Pack (https://quaternius.com)",
+  "source": "GLB variants exported by three.js GLTFExporter r183 via Cinevva free animation library (https://cinevva.com/tools/animations); clips from Quaternius Universal Animation Library (CC0)",
   "files": [
-   "Zombie.glb",
-   "ZombieSmooth.glb"
+   "Zombie_Male.glb",
+   "Zombie_Female.glb",
+   "Soldier_Male.glb",
+   "Soldier_Female.glb",
+   "BlueSoldier_Male.glb"
   ],
+  "usage": {
+   "zeds": [
+    "Zombie_Male",
+    "Zombie_Female"
+   ],
+   "allies": [
+    "Soldier_Male",
+    "BlueSoldier_Male",
+    "Soldier_Female"
+   ]
+  },
   "clips": [
-   "ZombieAttack",
-   "ZombieBite",
-   "ZombieCrawl",
-   "ZombieIdle",
-   "ZombieRun",
-   "ZombieWalk"
+   "Death",
+   "Defeat",
+   "Idle",
+   "Jump",
+   "PickUp",
+   "Punch",
+   "RecieveHit",
+   "Roll",
+   "Run",
+   "Run_Carry",
+   "Shoot_OneHanded",
+   "SitDown",
+   "StandUp",
+   "SwordSlash",
+   "Victory",
+   "Walk",
+   "Walk_Carry"
   ]
  },
  "font": "ZCOOL QingKe HuangYou, SIL Open Font License 1.1 (Google Fonts)"

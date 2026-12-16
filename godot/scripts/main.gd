@@ -9,6 +9,7 @@ extends Node3D
 
 const Zed := preload("res://scripts/zed.gd")
 const Player := preload("res://scripts/player.gd")
+const Ally := preload("res://scripts/ally.gd")
 
 const ARENA := 34.0
 const WAVE_MAX := 10
@@ -36,6 +37,8 @@ var live_round := 1
 var live_seconds := 45.0
 var inputprobe_mode := false
 var inputprobe_out := ""
+var facing_out := ""
+var squad_out := ""
 var probe_events: Array[String] = []
 var charprobe_mode := false
 var running: bool = false
@@ -49,6 +52,9 @@ var combo := 0
 var combo_t := 0.0
 var dmg_dir_label: Label
 var dmg_dir_t := 0.0
+var boss_label: Label
+var zt_ability_label: Label
+var zt_abilities_active := false
 
 const SUPPLY := [
 	{"title": "OVERPRESSURE / 高压弹", "desc": "全武器伤害 +18%\n追求爆头效率与 ZED-TIME", "col": Color(0.58, 0.15, 0.11)},
@@ -63,6 +69,8 @@ var ground_mat: StandardMaterial3D
 var player: Node3D
 var font: Font
 var zeds: Array = []
+var allies: Array = []
+var ally_panels: Array = []
 var fx: Array = []
 var alarm_lights: Array[OmniLight3D] = []
 var fire_lights: Array[OmniLight3D] = []
@@ -114,9 +122,22 @@ func _ready() -> void:
 		if a.begins_with("--inputprobe="):
 			inputprobe_mode = true
 			inputprobe_out = a.substr(13)
+		if a == "--facing":
+			facing_out = "C:/Users/sinwang/WorkBuddy/2026-12-02-15-01-12/kf2-web/godot/_work/facing.png"
+			shot_out = facing_out
+			shot_mode = true
+		if a == "--assetprobe":
+			shot_out = "C:/Users/sinwang/WorkBuddy/2026-12-02-15-01-12/kf2-web/godot/_work/assets.png"
+			shot_mode = true
+			charprobe_mode = true
+		if a == "--squad":
+			squad_out = "C:/Users/sinwang/WorkBuddy/2026-12-02-15-01-12/kf2-web/godot/_work/squad.png"
+			shot_out = squad_out
+			shot_mode = true
 	_setup_world()
 	_build_arena()
 	_build_player()
+	_build_allies()
 	_build_hud()
 	_build_sfx()
 	_build_menu()
@@ -141,6 +162,10 @@ func _ready() -> void:
 	if shot_mode:
 		if charprobe_mode:
 			_char_probe()
+		elif facing_out != "":
+			_facing_probe()
+		elif squad_out != "":
+			_squad_probe()
 		elif not menu_shot:
 			_setup_cover()
 		hud.visible = false
@@ -245,9 +270,9 @@ func _setup_world() -> void:
 	env.sky_rotation = Vector3(0, 1.15, 0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_sky_contribution = 1.0
-	env.ambient_light_energy = 0.78
+	env.ambient_light_energy = 0.96
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.02
+	env.tonemap_exposure = 1.12
 	env.tonemap_white = 1.7
 	env.glow_enabled = true
 	env.glow_intensity = 0.62
@@ -509,6 +534,25 @@ func _build_player() -> void:
 	add_child(player)
 	player.setup(self)
 
+func _build_allies() -> void:
+	# 三名职业化队友，登场位置按玩家朝向的编队槽位铺开
+	for d in KFAlly.defs():
+		var a = Ally.new()
+		var slot: Vector3 = d["slot"]
+		# 登场在玩家侧后方，别挡住第一人称准星
+		a.position = player.global_position + Vector3(slot.x, 0, -slot.z)
+		add_child(a)
+		a.setup(d, self, player)
+		allies.append(a)
+
+func refill_squad() -> void:
+	for a in allies:
+		if is_instance_valid(a):
+			# 先救起再补满：revive() 自带 55% 血量，反序会把满血覆盖成半血
+			if a.down:
+				a.revive()
+			a.hp = float(a.def["hp"])
+
 func _lbl(parent: Node, txt: String, size: int, col: Color, pos: Vector2, anchor := "") -> Label:
 	var l := Label.new()
 	l.text = txt
@@ -629,6 +673,31 @@ func _build_hud() -> void:
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.size = Vector2(1000, 30)
 	hint_label.position = Vector2(300, 852)
+	# 小队面板：三人的名字 / 职业 / 细血条
+	_lbl(hud, "SQUAD / 小队", 12, Color(0.62, 0.70, 0.78), Vector2(44, 672))
+	for i in range(KFAlly.defs().size()):
+		var ad: Dictionary = KFAlly.defs()[i]
+		var ay := 694.0 + i * 26.0
+		var nl := _lbl(hud, "%s  %s" % [ad["name"], ad["perk"]], 13,
+			ad["col"], Vector2(44, ay))
+		var sqbg := ColorRect.new()
+		sqbg.color = Color(0.10, 0.12, 0.15)
+		sqbg.position = Vector2(44, ay + 18)
+		sqbg.size = Vector2(220, 4)
+		hud.add_child(sqbg)
+		var sqbar := ColorRect.new()
+		sqbar.color = ad["col"]
+		sqbar.position = Vector2(44, ay + 18)
+		sqbar.size = Vector2(220, 4)
+		hud.add_child(sqbar)
+		ally_panels.append({"name": nl, "bar": sqbar})
+	# BOSS 血条 + ZED-TIME 三职业能力条（和网页版 BossBar / ztAbilities 对齐）
+	boss_label = _lbl(hud, "", 20, Color(1.0, 0.42, 0.30), Vector2(500, 66))
+	boss_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boss_label.size = Vector2(600, 30)
+	zt_ability_label = _lbl(hud, "", 16, Color(0.58, 0.86, 1.0), Vector2(450, 104))
+	zt_ability_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	zt_ability_label.size = Vector2(700, 28)
 	# 开局就用真实武器数值刷新 HUD，不再显示硬编码的旧弹匣数
 	var w0: Dictionary = player.WEAPONS[player.cur]
 	update_weapon_hud(str(w0["name"]), player.ammo[player.cur], player.reserve[player.cur], player.cur)
@@ -724,6 +793,7 @@ func _choose_supply(i: int) -> void:
 			player.heal(35.0)
 			zt_charge = minf(100.0, zt_charge + 30.0)
 			feed("野战补给已领取 · 弹药与生命补满")
+	refill_squad()
 	play_sfx("switch")
 	trader_timer = 2.4
 
@@ -752,7 +822,7 @@ func _show_menu(mode: String) -> void:
 		player.ads = false
 	if mode == "start":
 		menu_title.text = "KILLING FLOOR 2"
-		menu_text.text = "ZED OUTBREAK  ·  GODOT EDITION\n雨夜实验场 · 10 波生存 · 5 类 Zed\n\nWASD 移动   鼠标瞄准 / 左键开火   右键机瞄   R 换弹\n1 / 2 / 3 或滚轮换枪   Shift 冲刺   Space 跳跃   F 手电\n命中与爆头蓄满 ZED-TIME，按 E 让世界慢下来   ESC 暂停"
+		menu_text.text = "ZED OUTBREAK  ·  GODOT EDITION\n雨夜实验场 · 10 波生存 · 8 类 Zed · 最终波 BOSS · 3 名 AI 队友\n\nWASD 移动   鼠标瞄准 / 左键开火   右键机瞄   R 换弹\n1 / 2 / 3 或滚轮换枪   Shift 冲刺   Space 跳跃   F 手电\nREYES / FOSTER / TANAKA 自动跟随索敌，靠近可救起倒地队友\n命中与爆头蓄满 ZED-TIME，按 E 让世界慢下来   ESC 暂停"
 		menu_prompt.text = "点击画面或按 ENTER 开始"
 	elif mode == "pause":
 		menu_title.text = "PAUSED"
@@ -852,6 +922,23 @@ func _update_hud(rt: float = 0.016) -> void:
 	dosh_label.text = "£ %d" % dosh
 	wave_label.text = "WAVE %d / %d" % [maxi(wave, 1), WAVE_MAX]
 	zeds_label.text = "ZEDS REMAINING: %d" % (queue.size() + alive_zeds())
+	for i in range(ally_panels.size()):
+		if i >= allies.size():
+			break
+		var a = allies[i]
+		var p: Dictionary = ally_panels[i]
+		var k := clampf(a.hp / float(a.def["hp"]), 0.0, 1.0)
+		(p["bar"] as ColorRect).size.x = 220.0 * k
+		(p["bar"] as ColorRect).color = Color(0.92, 0.24, 0.18) if a.down else a.def["col"]
+		(p["name"] as Label).text = "%s  %s" % [a.def["name"], "DOWN · 靠近救起" if a.down else a.def["perk"]]
+	var boss: Variant = _boss_zed()
+	if boss == null:
+		boss_label.text = ""
+	else:
+		var bk: float = clampf(boss.hp / boss.max_hp, 0.0, 1.0)
+		var blocks: int = int(round(bk * 20.0))
+		boss_label.text = "HANS VOLTER  ·  %s%s  %d%%" % [
+			"█".repeat(blocks), "░".repeat(20 - blocks), int(bk * 100.0)]
 	# 所有衰减改成按真实时间，避免 120fps 与 60fps 下反馈时长差一倍
 	crosshair.scale = crosshair.scale.lerp(Vector2.ONE, clampf(rt * 12.0, 0.0, 1.0))
 	if hit_flash > 0.0:
@@ -961,13 +1048,20 @@ func _wave_list(n: int) -> Array[String]:
 		elif n <= 4:
 			q.append("gorefast" if r < 0.24 else ("crawler" if r < 0.48 else "clot"))
 		elif n <= 7:
-			q.append("bloat" if r < 0.18 else ("gorefast" if r < 0.48 else "clot"))
+			q.append("bloat" if r < 0.14 else ("slasher" if r < 0.30
+				else ("rioter" if r < 0.40 else ("gorefast" if r < 0.62 else "clot"))))
 		else:
-			q.append("scrake" if r < 0.14 else ("bloat" if r < 0.34 else ("gorefast" if r < 0.66 else "clot")))
-	# 每 5 波一个精英节点：固定两只 Scrake 作为波次高潮
+			q.append("scrake" if r < 0.12 else ("rioter" if r < 0.26
+				else ("slasher" if r < 0.42 else ("bloat" if r < 0.56
+				else ("gorefast" if r < 0.80 else "clot")))))
+	# 每 5 波一个精英节点：固定两只 Scrake + 一只防暴怪作为波次高潮
 	if n % 5 == 0:
 		q.append("scrake")
 		q.append("scrake")
+		q.append("rioter")
+	# 最终波 BOSS：HANS VOLTER，与网页版的 Boss 波对应
+	if n == WAVE_MAX:
+		q.append("hans")
 	return q
 
 func _start_wave(n: int) -> void:
@@ -975,7 +1069,9 @@ func _start_wave(n: int) -> void:
 	queue = _wave_list(n)
 	spawn_timer = 0.0
 	wave_active = true
-	if n % 5 == 0:
+	if n == WAVE_MAX:
+		show_banner("FINAL WAVE  ·  HANS VOLTER 出现", 3.6)
+	elif n % 5 == 0:
 		show_banner("ELITE WAVE %d  ·  重型目标出现" % n, 3.4)
 	else:
 		show_banner("WAVE %d  ·  ZED 潮来袭" % n)
@@ -992,6 +1088,8 @@ func _spawn_one() -> void:
 	z.position = p
 	add_child(z)
 	z.setup(kind, self, player)
+	if zt_abilities_active:
+		z.set_marked(true)
 	zeds.append(z)
 
 func alive_zeds() -> int:
@@ -1000,6 +1098,12 @@ func alive_zeds() -> int:
 		if is_instance_valid(z) and not z.dead:
 			n += 1
 	return n
+
+func _boss_zed() -> Variant:
+	for z in zeds:
+		if is_instance_valid(z) and not z.dead and bool(z.def.get("boss", false)):
+			return z
+	return null
 
 func _update_wave(rt: float) -> void:
 	if wave_active:
@@ -1082,6 +1186,36 @@ func try_zed_time() -> void:
 	env.glow_intensity = 1.0
 	play_sfx("zt")
 	show_banner("Z E D   T I M E", 1.8)
+	_activate_squad_zt()
+
+## ZED-TIME 三职业小队能力：与网页版 SCAN / BULWARK / TRIAGE 对齐，每个都有可见演出
+func _activate_squad_zt() -> void:
+	zt_abilities_active = true
+	zt_ability_label.text = "REYES · SCAN     FOSTER · BULWARK     TANAKA · TRIAGE"
+	# SCAN：所有 Zed 泛冷蓝轮廓光，被标记目标额外吃伤害
+	for z in zeds:
+		if is_instance_valid(z) and not z.dead:
+			z.set_marked(true)
+	# BULWARK：护甲直接抬一截，队友脚下出现蓝色护环
+	player.armor = minf(150.0, player.armor + 28.0)
+	for a in allies:
+		if is_instance_valid(a):
+			_fx_ring(a.global_position, Color(0.32, 0.70, 1.0))
+	# TRIAGE：玩家与全队回血，绿色治疗粒子上升
+	player.heal(22.0)
+	for a in allies:
+		if is_instance_valid(a):
+			a.hp = minf(float(a.def["hp"]), a.hp + float(a.def["hp"]) * 0.35)
+			_fx_heal(a.global_position)
+	_fx_heal(player.global_position)
+	feed("SCAN + BULWARK + TRIAGE 已激活")
+
+func _end_squad_zt() -> void:
+	zt_abilities_active = false
+	zt_ability_label.text = ""
+	for z in zeds:
+		if is_instance_valid(z):
+			z.set_marked(false)
 
 func _end_zed_time() -> void:
 	zt_active = 0.0
@@ -1089,6 +1223,7 @@ func _end_zed_time() -> void:
 	env.fog_light_color = Color(0.085, 0.095, 0.125)
 	env.volumetric_fog_albedo = Color(0.34, 0.30, 0.34)
 	env.glow_intensity = 0.62
+	_end_squad_zt()
 
 func on_zed_killed(z, head: bool) -> void:
 	kills += 1
@@ -1104,7 +1239,51 @@ func on_zed_killed(z, head: bool) -> void:
 	if combo >= 3:
 		txt = "x%d CHAIN  ·  " % combo + txt
 	feed(txt)
+	if bool(z.def.get("boss", false)):
+		show_banner("HANS VOLTER DOWN  ·  +%d DOSH" % d, 3.2)
+		zt_charge = minf(100.0, zt_charge + 40.0)
 	play_sfx("kill")
+
+## TRIAGE 的绿色治疗粒子（无重力、缓慢上升）
+func _fx_heal(pos: Vector3) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.30, 1.0, 0.55)
+	mat.emission_enabled = true
+	mat.emission = Color(0.16, 0.95, 0.42)
+	mat.emission_energy_multiplier = 1.8
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var sph := SphereMesh.new()
+	sph.radius = 0.05
+	sph.height = 0.10
+	for i in range(9):
+		var mi := MeshInstance3D.new()
+		mi.mesh = sph
+		mi.material_override = mat
+		mi.position = pos + Vector3(randf_range(-0.55, 0.55),
+			randf_range(0.25, 1.45), randf_range(-0.55, 0.55))
+		add_child(mi)
+		fx.append({"mi": mi, "v": Vector3(0, randf_range(1.1, 2.2), 0),
+			"life": 0.85, "gravity": 0.0})
+
+## BULWARK 的蓝色地面护环（扩散 + 淡出式短演出）
+func _fx_ring(pos: Vector3, col: Color) -> void:
+	var mi := MeshInstance3D.new()
+	var torus := TorusMesh.new()
+	torus.inner_radius = 0.86
+	torus.outer_radius = 1.02
+	torus.rings = 24
+	mi.mesh = torus
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = 2.0
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mi.material_override = mat
+	mi.position = pos + Vector3(0, 0.06, 0)
+	add_child(mi)
+	fx.append({"mi": mi, "v": Vector3.ZERO, "life": 0.9,
+		"gravity": 0.0, "grow": 1.4})
 
 func fx_blood(point: Vector3, head: bool) -> void:
 	var n := 12 if head else 6
@@ -1131,17 +1310,35 @@ func _update_fx(rt: float) -> void:
 		f["life"] = float(f["life"]) - rt
 		var mi := f["mi"] as MeshInstance3D
 		var v: Vector3 = f["v"]
-		v.y -= 14.0 * rt
+		v.y -= float(f.get("gravity", 14.0)) * rt
 		f["v"] = v
 		mi.position += v * rt
+		if f.has("grow"):
+			mi.scale += Vector3.ONE * float(f["grow"]) * rt
 		if float(f["life"]) <= 0.0:
 			mi.queue_free()
 			fx.remove_at(i)
 
-func hurt_player(amount: float, from: Vector3) -> void:
+func hurt_player(amount: float, from: Vector3, victim: Object = null) -> void:
 	if game_over_flag or player == null:
 		return
+	if victim != null and victim != player and victim.has_method("hurt"):
+		victim.hurt(amount, from)
+		return
 	player.hurt(amount, from)
+
+## Zed 选目标时把未倒地的队友也算进来，小队才真的能分担仇恨
+func nearest_victim(pos: Vector3) -> Node3D:
+	var best := pos.distance_to(player.global_position)
+	var found: Node3D = player
+	for a in allies:
+		if not is_instance_valid(a) or a.down:
+			continue
+		var d := pos.distance_to(a.global_position)
+		if d < best:
+			best = d
+			found = a
+	return found
 
 func on_player_hurt(from: Vector3) -> void:
 	damage_rect.color.a = 0.28
@@ -1190,40 +1387,93 @@ func _setup_cover() -> void:
 		z.position = e[1]
 		add_child(z)
 		z.setup(e[0], self, player)
-		z.root_vis.rotation.y = e[2]
+		# 实机里 look_at 会把 Zed 节点转到 PI（-Z 指向玩家），root_vis 再叠 FACE_YAW。
+		# 封面不走 _physics_process，必须手动复现这套朝向，否则整排 Zed 背对镜头。
+		z.rotation.y = PI
+		z.root_vis.rotation.y = PI + e[2]
 		zeds.append(z)
 
-func _char_probe() -> void:
-	# 资源定标诊断：三个候选角色模型 + 1.8m 参考柱，确认缩放与朝向
+func _squad_probe() -> void:
+	# 小队定妆照：队友在前、Zed 在后，一图验证「队友回来了 + 全员朝向正确」
+	player.position = Vector3(0, 0.2, 16)
+	player.yaw = 0.0
+	player.pitch = -0.045
+	player.rotation.y = 0.0
+	player.cam.rotation.x = -0.045
+	player.gun_root.visible = false
+	for i in range(allies.size()):
+		var a = allies[i]
+		a.position = Vector3(-4.0 + i * 4.0, 0.0, 10.0)
+		a.rotation.y = PI
+		a.root_vis.rotation.y = KFAlly.FACE_YAW
+		a._update_bar()
+		print("SQUAD ", i, " ", a.def["name"], " ", a.def["perk"])
+	for i in range(4):
+		var z = Zed.new()
+		z.position = Vector3(-6.0 + i * 4.0, 0.1, 2.0)
+		add_child(z)
+		z.setup("clot" if i % 2 == 0 else "gorefast", self, player)
+		zeds.append(z)
+		z.look_at(Vector3(0, 0.1, 16), Vector3.UP)
+
+func _facing_probe() -> void:
+	# 朝向诊断：同一只 Zed 用三种旋转摆一排，强制 look_at 玩家，一图定出正确朝向
 	player.position = Vector3(0, 0.2, 12)
 	player.yaw = 0.0
-	player.pitch = -0.02
+	player.pitch = -0.05
+	player.rotation.y = 0.0
+	player.cam.rotation.x = -0.05
 	player.gun_root.visible = false
-	var setups := [["Zombie", 0.25], ["ZombieSmooth", 0.25], ["ZombiePolyPizza", 1.0]]
-	for i in range(setups.size()):
-		var id: String = setups[i][0]
-		var sc: float = setups[i][1]
+	for i in range(3):
+		var z = Zed.new()
+		z.position = Vector3(-4.2 + i * 4.2, 0.1, 5.0)
+		add_child(z)
+		z.setup("clot", self, player)
+		zeds.append(z)
+		z.look_at(Vector3(player.position.x, 0.1, player.position.z), Vector3.UP)
+		if i == 1:
+			z.root_vis.rotation.y = PI
+		elif i == 2:
+			z.char_model.rotation.y = PI
+		print("FACING case ", i, " pos=", z.position)
+
+func _char_probe() -> void:
+	# 资源定标展台：候选 CC0 角色并排 + 1.8m 参考柱，一图比较贴图/分色/动画
+	player.position = Vector3(0, 0.2, 17)
+	player.yaw = 0.0
+	player.pitch = -0.06
+	player.rotation.y = 0.0
+	player.cam.rotation.x = -0.06
+	player.gun_root.visible = false
+	var ids: Array[String] = ["Zombie_Male", "Zombie_Female",
+		"Soldier_Male", "Soldier_Female", "BlueSoldier_Male"]
+	for i in range(ids.size()):
+		var id: String = ids[i]
 		var ps: PackedScene = load("res://assets/characters/%s.glb" % id)
+		if ps == null:
+			continue
 		var n := ps.instantiate() as Node3D
-		n.position = Vector3(-5.0 + i * 5.0, 0, 5.0)
-		n.scale = Vector3.ONE * sc
+		var col := i % 6
+		var row := i / 6
+		n.position = Vector3(-10.0 + col * 4.0, 0.0, 8.0 - row * 6.0)
 		add_child(n)
 		for ap in n.find_children("*", "AnimationPlayer", true, false):
 			var p := ap as AnimationPlayer
 			var clip := ""
 			for a in p.get_animation_list():
-				if a.ends_with("Idle") or a == "ZombieIdle":
+				if a.ends_with("Idle") or a == "ZombieIdle" or a == "idle":
 					clip = a
 					break
 			if clip != "":
 				p.play(clip)
+			break
 		var ref := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(0.15, 1.8, 0.15)
+		bm.size = Vector3(0.10, 1.8, 0.10)
 		ref.mesh = bm
-		ref.position = Vector3(-5.0 + i * 5.0 + 1.2, 0.9, 5.0)
+		ref.position = n.position + Vector3(1.3, 0.9, 0)
 		add_child(ref)
-		print("CHARPROBE ", id, " scale=", sc)
+		print("CHARPROBE ", i, " ", id)
 
 func _capture() -> void:
 	if shot_out == "":
@@ -1499,6 +1749,20 @@ func _playtest() -> void:
 	zeds.append(z)
 	await get_tree().process_frame
 	check.call("playable zed spawned", alive_zeds() == 1 and z.head_area != null)
+	check.call("3 allies active in play", allies.size() == 3 and ally_panels.size() == 3)
+	# 队友真的会自己找目标开枪，而不只是站在场上当摆设
+	var a0 = allies[0]
+	a0.global_position = z.global_position + Vector3(1.4, 0, 0)
+	a0.fire_cd = 0.0
+	a0.react_t = 0.0
+	for i in range(36):
+		await get_tree().physics_frame
+	check.call("ally autonomously engages", a0.shots > 0)
+	# Zed 打中队友时扣的是队友血，不是玩家血
+	var ph: float = player.hp
+	var ah: float = a0.hp
+	hurt_player(9.0, z.global_position, a0)
+	check.call("zed damage routed to ally", a0.hp < ah and player.hp == ph)
 	var hp0: float = z.hp
 	var ammo0: int = player.ammo[0]
 	for i in range(6):
@@ -1514,9 +1778,19 @@ func _playtest() -> void:
 		and not player.gun_models[0].visible)
 	player.switch_weapon(0)
 	check.call("rifle model restored", player.gun_models[0].visible)
+	# 上面 6 发 + 队友压制可能已经把目标打死，先补一只活 Zed 验证 SCAN 有真实目标
+	var zt_target = Zed.new()
+	zt_target.position = z.global_position + Vector3(2.5, 0, -1.0)
+	add_child(zt_target)
+	zt_target.setup("clot", self, player)
+	zeds.append(zt_target)
+	_end_zed_time()
+	zt_cooldown = 0.0
 	zt_charge = 100.0
 	try_zed_time()
 	check.call("zed-time from combat", Engine.time_scale < 1.0)
+	check.call("zt squad abilities in play", zt_abilities_active and zt_target.marked
+		and zt_ability_label.text.contains("SCAN"))
 	_end_zed_time()
 	_show_menu("pause")
 	check.call("pause freezes game", not running and menu_layer.visible and menu_mode == "pause")
@@ -1554,6 +1828,57 @@ func _playtest() -> void:
 	check.call("restart callable", has_method("restart"))
 	print("PLAYTEST RESULT ok=", r[0], " fail=", r[1])
 	await _shutdown()
+
+# ---- 本轮 4 个反馈（朝向 / 队友 / 资源）的复用型检查 ----
+func _all_char_models_exist() -> bool:
+	for id in ["Zombie_Male", "Zombie_Female", "Soldier_Male",
+			"Soldier_Female", "BlueSoldier_Male"]:
+		if not ResourceLoader.exists("res://assets/characters/%s.glb" % id):
+			return false
+	return true
+
+func _all_char_textures_exist() -> bool:
+	for id in ["brown_mud", "denim_fabric", "brown_leather"]:
+		for ch in ["diff", "nor_gl", "arm"]:
+			if not ResourceLoader.exists("res://assets/textures/%s_%s.jpg" % [id, ch]):
+				return false
+	return true
+
+func _zed_has_pbr(z) -> bool:
+	for m in z.char_meshes:
+		var mat := m.get_surface_override_material(0) as StandardMaterial3D
+		if mat != null and mat.albedo_texture != null and mat.normal_texture != null \
+				and mat.roughness_texture != null:
+			return true
+	return false
+
+func _allies_have_models() -> bool:
+	for a in allies:
+		if a.char_model == null:
+			return false
+	return not allies.is_empty()
+
+func _allies_have_anim() -> bool:
+	for a in allies:
+		if a.anim == null or a.cur_clip == "":
+			return false
+	return not allies.is_empty()
+
+func _all_alive_marked() -> bool:
+	var n := 0
+	for z in zeds:
+		if is_instance_valid(z) and not z.dead:
+			n += 1
+			if not z.marked:
+				return false
+	return n > 0
+
+func _squad_refill_ok() -> bool:
+	var a = allies[0]
+	a.hp = 1.0
+	a.down = true
+	refill_squad()
+	return not a.down and a.hp == float(a.def["hp"])
 
 func _selftest() -> void:
 	# GDScript lambda 按值捕获标量，用数组承载计数才能正确累加
@@ -1595,6 +1920,21 @@ func _selftest() -> void:
 	check.call("cc0 character model", z.char_model != null and z.char_meshes.size() > 0)
 	check.call("zed skeletal animation", z.anim != null and z.cur_clip != "")
 	check.call("zed glowing eyes", z.eye_l != null and z.eye_r != null)
+	# 本轮用户反馈的 4 个问题的回归护栏：朝向 / 队友 / 美术资源
+	check.call("zed faces player (180 root yaw)", absf(z.root_vis.rotation.y - PI) < 0.001)
+	check.call("zed character pbr overlay", _zed_has_pbr(z))
+	check.call("5 modular cc0 character models", _all_char_models_exist())
+	check.call("17-clip skeleton", z.anim != null and z.anim.get_animation_list().size() >= 16)
+	check.call("3 pbr character texture sets", _all_char_textures_exist())
+	check.call("3 ai allies", allies.size() == 3)
+	check.call("3 squad hud panels", ally_panels.size() == 3)
+	check.call("ally cc0 models", _allies_have_models())
+	check.call("ally animation players", _allies_have_anim())
+	check.call("ally faces same convention", absf(allies[0].root_vis.rotation.y - PI) < 0.001)
+	check.call("ally skull hp bars", allies[0].hp_bar != null and allies[0].hp_bg != null)
+	check.call("ally low dps", allies[0].def["dmg"] < 12.0 and allies[0].def["acc"] < 0.7)
+	check.call("squad draws zed aggro", nearest_victim(allies[0].global_position) == allies[0])
+	check.call("squad refill", _squad_refill_ok())
 	var before: float = z.hp
 	z.hit(20.0, false, z.global_position + Vector3(0, 1, 0))
 	check.call("zed takes damage", z.hp < before)
@@ -1617,6 +1957,32 @@ func _selftest() -> void:
 	check.call("sfx built", sfx.size() >= 6)
 	check.call("grade is a letter", ["S", "A", "B", "C"].has(grade()))
 	check.call("damage direction label", dmg_dir_label != null)
+	# 与网页版的差距补齐：8 类 Zed / BOSS / 护甲 / ZED-TIME 三职业能力
+	check.call("8 zed classes", Zed.DEFS.size() == 8)
+	check.call("boss in final wave", _wave_list(WAVE_MAX).has("hans"))
+	check.call("armor and dodge zeds", bool(Zed.DEFS["rioter"]["armor"])
+		and bool(Zed.DEFS["slasher"]["dodge"]))
+	var arm = Zed.new()
+	arm.position = Vector3(0, -50, 0)
+	add_child(arm)
+	arm.setup("rioter", self, player)
+	zeds.append(arm)
+	var ahp: float = arm.hp
+	arm.hit(100.0, false, arm.global_position)
+	check.call("armor cuts body damage", arm.hp > ahp - 100.0)
+	arm.hit(100.0, true, arm.global_position)
+	check.call("headshot bypasses armor", arm.hp < ahp - 140.0)
+	check.call("boss hud label", boss_label != null)
+	check.call("zt ability label", zt_ability_label != null)
+	zt_charge = 100.0
+	zt_cooldown = 0.0
+	try_zed_time()
+	check.call("zt squad abilities active", zt_abilities_active
+		and zt_ability_label.text.contains("TRIAGE"))
+	check.call("scan marks zeds", _boss_zed() == null and _all_alive_marked())
+	check.call("bulwark and triage heal", player.armor > 0.0 and fx.size() > 0)
+	_end_zed_time()
+	check.call("zt abilities cleared", not zt_abilities_active and not _all_alive_marked())
 	print("SELFTEST RESULT ok=", r[0], " fail=", r[1])
 	await _shutdown()
 

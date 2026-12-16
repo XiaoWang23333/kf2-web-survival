@@ -1,23 +1,37 @@
 extends CharacterBody3D
 ## 一只 Zed：Quaternius CC0 骨骼动画角色 + 独立碰撞/头部区域 + 追击、攻击、受伤、倒地。
-## 模型来自 CC0 "Animated Zombie Pack"（见 assets/SOURCE.txt），按体型/动画/染色区分 5 类 Zed。
+## 模型来自 CC0 "Ultimate Animated Character Pack"（见 assets/SOURCE.txt），
+## 按体型/动画/染色/护甲/闪避区分 8 类 Zed，含最终波 BOSS。
 ## AI、命中判定、玩家硬分离与网页版已验证的规则保持不变。
 
 const DEFS := {
 	"clot":     {"hp": 74.0,  "speed": 2.10, "dmg": 9.0,  "range": 1.65, "cd": 1.15, "dosh": 12,
-		"tint": Color(0.38, 0.22, 0.21), "scale": 1.00, "model": "Zombie", "clip": "ZombieWalk"},
+		"tint": Color(0.38, 0.22, 0.21), "scale": 1.00, "model": "Zombie_Male", "clip": "Walk"},
 	"crawler":  {"hp": 58.0,  "speed": 3.55, "dmg": 8.0,  "range": 1.50, "cd": 0.90, "dosh": 14,
-		"tint": Color(0.44, 0.21, 0.18), "scale": 0.86, "model": "ZombieSmooth",
-		"clip": "ZombieCrawl", "crawl": true},
+		"tint": Color(0.44, 0.21, 0.18), "scale": 0.86, "model": "Zombie_Female",
+		"clip": "Walk", "crawl": true},
 	"gorefast": {"hp": 118.0, "speed": 3.25, "dmg": 16.0, "range": 1.80, "cd": 0.95, "dosh": 24,
-		"tint": Color(0.48, 0.18, 0.16), "scale": 1.04, "model": "Zombie", "clip": "ZombieRun"},
+		"tint": Color(0.48, 0.18, 0.16), "scale": 1.04, "model": "Zombie_Male", "clip": "Run"},
 	"bloat":    {"hp": 230.0, "speed": 1.10, "dmg": 19.0, "range": 1.95, "cd": 1.80, "dosh": 30,
-		"tint": Color(0.34, 0.37, 0.24), "scale": 1.34, "model": "ZombieSmooth", "clip": "ZombieWalk"},
+		"tint": Color(0.34, 0.37, 0.24), "scale": 1.34, "model": "Zombie_Female", "clip": "Walk"},
 	"scrake":   {"hp": 520.0, "speed": 2.00, "dmg": 29.0, "range": 2.10, "cd": 1.35, "dosh": 90,
-		"tint": Color(0.32, 0.34, 0.36), "scale": 1.20, "model": "Zombie", "clip": "ZombieRun"},
+		"tint": Color(0.32, 0.34, 0.36), "scale": 1.20, "model": "Zombie_Male", "clip": "Run"},
+	# 与网页版对齐的三类进阶 Zed：闪避型、护甲型、Boss
+	"slasher":  {"hp": 130.0, "speed": 4.30, "dmg": 18.0, "range": 1.75, "cd": 0.80, "dosh": 34,
+		"tint": Color(0.52, 0.14, 0.16), "scale": 0.96, "model": "Zombie_Female", "clip": "Run",
+		"dodge": true},
+	"rioter":   {"hp": 360.0, "speed": 1.55, "dmg": 24.0, "range": 1.90, "cd": 1.45, "dosh": 55,
+		"tint": Color(0.24, 0.32, 0.44), "scale": 1.24, "model": "Zombie_Male", "clip": "Walk",
+		"armor": true},
+	"hans":     {"hp": 1850.0, "speed": 2.35, "dmg": 34.0, "range": 2.25, "cd": 1.10, "dosh": 400,
+		"tint": Color(0.55, 0.16, 0.12), "scale": 1.62, "model": "Zombie_Male", "clip": "Run",
+		"boss": true, "armor": true},
 }
 
-const MODEL_SCALE := 0.30   # CC0 模型原始单位较大，0.30 对应约 1.8m 人形
+# Quaternius Ultimate Animated Characters 已是米制 1.75m 人形，无需再缩放
+const MODEL_SCALE := 1.0
+# 模型正面朝 +Z，而 look_at 让 -Z 指向玩家；root_vis 转 180° 才能让脸对着玩家
+const FACE_YAW := PI
 
 var kind: String = "clot"
 var def: Dictionary
@@ -32,7 +46,9 @@ var flash := 0.0
 var phase := 0.0
 var skin_mat: StandardMaterial3D
 var flash_mat: StandardMaterial3D
+var scan_mat: StandardMaterial3D
 var eye_mat: StandardMaterial3D
+var marked := false
 var head_area: Area3D
 var root_vis: Node3D
 var char_model: Node3D
@@ -71,6 +87,7 @@ func _build_model() -> void:
 	add_child(root_vis)
 	var s: float = float(def["scale"])
 	root_vis.scale = Vector3(s, s, s) * MODEL_SCALE
+	root_vis.rotation.y = FACE_YAW
 	skin_mat = _mat(def["tint"], 0.94)
 	skin_mat.rim_enabled = true
 	skin_mat.rim = 0.28
@@ -79,6 +96,14 @@ func _build_model() -> void:
 	flash_mat.emission_enabled = true
 	flash_mat.emission = Color(0.9, 0.5, 0.45)
 	flash_mat.emission_energy_multiplier = 0.8
+	# ZED-TIME / REYES 的 SCAN 标记：整只 Zed 泛冷蓝轮廓光，和网页版一致
+	scan_mat = _mat(Color(0.34, 0.62, 1.0), 0.55)
+	scan_mat.emission_enabled = true
+	scan_mat.emission = Color(0.12, 0.38, 0.95)
+	scan_mat.emission_energy_multiplier = 0.85
+	scan_mat.rim_enabled = true
+	scan_mat.rim = 0.9
+	scan_mat.rim_tint = 0.9
 	eye_mat = StandardMaterial3D.new()
 	eye_mat.albedo_color = Color(1.0, 0.22, 0.10)
 	eye_mat.emission_enabled = true
@@ -89,23 +114,61 @@ func _build_model() -> void:
 	if ps != null:
 		char_model = ps.instantiate() as Node3D
 		root_vis.add_child(char_model)
-		# CC0 模型是单 mesh 单材质、无贴图；按 Zed 类型染色并缓存 mesh 供受击白闪
+		# Ultimate Animated Characters 是模块化多材质角色（皮肤/衣服/装备分色）。
+		# 保留分色，再叠 Poly Haven 1k PBR（泥污/牛仔布/皮革）让表面不再是平涂塑料。
+		var tex_ids: Array[String] = ["brown_mud", "denim_fabric", "brown_leather"]
+		var mat_i := 0
 		for mi in char_model.find_children("*", "MeshInstance3D", true, false):
 			var m := mi as MeshInstance3D
-			if m.mesh != null and m.mesh.get_surface_count() > 0:
-				var src := m.mesh.surface_get_material(0) as StandardMaterial3D
-				if src != null and src.albedo_texture != null:
-					skin_mat.albedo_texture = src.albedo_texture
-			m.material_override = skin_mat
+			if m.mesh == null:
+				continue
+			for si in range(m.mesh.get_surface_count()):
+				var src := m.mesh.surface_get_material(si) as StandardMaterial3D
+				if src == null:
+					continue
+				var mat := src.duplicate() as StandardMaterial3D
+				mat.albedo_color = src.albedo_color.lerp(Color(1, 1, 1), 0.52)
+				mat.albedo_color = mat.albedo_color.lerp(
+					mat.albedo_color * (def["tint"] * 2.2), 0.24)
+				var base := "res://assets/textures/" + tex_ids[mat_i % tex_ids.size()] + "_"
+				mat_i += 1
+				var dt: Texture2D = load(base + "diff.jpg")
+				if dt != null:
+					mat.albedo_texture = dt
+					mat.uv1_scale = Vector3(2.2, 2.2, 1.0)
+				var nt: Texture2D = load(base + "nor_gl.jpg")
+				if nt != null:
+					mat.normal_enabled = true
+					mat.normal_texture = nt
+					mat.normal_scale = 0.38
+				var at: Texture2D = load(base + "arm.jpg")
+				if at != null:
+					mat.roughness_texture = at
+					mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+					mat.roughness = 0.92
+				# 雨夜里靠轮廓光把 Zed 从背景里拉出来，避免糊成一团暗色
+				mat.rim_enabled = true
+				mat.rim = 0.62
+				mat.rim_tint = 0.85
+				m.set_surface_override_material(si, mat)
 			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			char_meshes.append(m)
 		for ap in char_model.find_children("*", "AnimationPlayer", true, false):
 			anim = ap as AnimationPlayer
 			break
 	# 发光红眼挂在未缩放的实体坐标系上，保证每一类 Zed 都有可读的头部特征
+	var is_boss := bool(def.get("boss", false))
 	var eye_mesh := SphereMesh.new()
-	eye_mesh.radius = 0.060
-	eye_mesh.height = 0.12
+	eye_mesh.radius = 0.060 * (1.5 if is_boss else 1.0)
+	eye_mesh.height = 0.12 * (1.5 if is_boss else 1.0)
+	if is_boss:
+		eye_mat.emission_energy_multiplier = 4.2
+		var aura := OmniLight3D.new()
+		aura.light_color = Color(1.0, 0.16, 0.08)
+		aura.light_energy = 2.6
+		aura.omni_range = 6.0
+		aura.position = Vector3(0, 1.6, 0)
+		add_child(aura)
 	var ey := 1.58 if not crawl else 0.72
 	for side in [-1.0, 1.0]:
 		var e := MeshInstance3D.new()
@@ -169,7 +232,8 @@ func _physics_process(delta: float) -> void:
 	if player == null or main == null or not main.running:
 		return
 	velocity.y -= 22.0 * delta
-	var to_p := player.global_position - global_position
+	var victim: Node3D = main.nearest_victim(global_position)
+	var to_p := victim.global_position - global_position
 	to_p.y = 0.0
 	var d := to_p.length()
 	var dir := to_p.normalized() if d > 0.001 else Vector3.ZERO
@@ -178,10 +242,10 @@ func _physics_process(delta: float) -> void:
 	var attacking := attack_cd <= 0.0 and d < float(def["range"]) + 0.30
 	if attacking:
 		attack_cd = float(def["cd"]) * randf_range(0.85, 1.2)
-		main.hurt_player(float(def["dmg"]), global_position)
+		main.hurt_player(float(def["dmg"]), global_position, victim)
 		velocity.x = 0.0
 		velocity.z = 0.0
-		_play_clip("ZombieAttack")
+		_play_clip("Punch")
 	else:
 		var sp := float(def["speed"])
 		# 远距离追击加速：玩家 4.9 m/s，Zed 若始终更慢就能无限风筝，波次没有压迫感
@@ -189,6 +253,10 @@ func _physics_process(delta: float) -> void:
 			sp *= 1.35
 		velocity.x = dir.x * sp
 		velocity.z = dir.z * sp
+		# Slasher 斜向折线冲刺，避免一条直线冲到准星上被白给
+		if bool(def.get("dodge", false)) and d > 3.0:
+			var side := Vector3(-dir.z, 0, dir.x)
+			velocity += side * sin(phase * 5.2) * 2.1
 		# 邻居分离：避免一群 Zed 挤在同一个障碍前叠成一坨
 		var sep := Vector2.ZERO
 		for o in main.zeds:
@@ -205,7 +273,7 @@ func _physics_process(delta: float) -> void:
 		_play_clip(str(def["clip"]))
 	move_and_slide()
 	if d > 0.05:
-		var target := Vector3(player.global_position.x, global_position.y, player.global_position.z)
+		var target := Vector3(victim.global_position.x, global_position.y, victim.global_position.z)
 		look_at(target, Vector3.UP)
 	# 硬分离：Zed 与相机重合时玩家打不到、Zed 却能打，网页版已修过的同类问题
 	var flat := Vector2(global_position.x - player.global_position.x,
@@ -218,7 +286,12 @@ func _physics_process(delta: float) -> void:
 	phase += delta
 	# 受击白闪（材质覆盖到单 mesh 上，恢复时换回类型染色材质）
 	if char_meshes.size() > 0:
-		var want: Material = flash_mat if flash > 0.05 else skin_mat
+		# null = 回到各自的分色材质；受击白闪 / SCAN 冷蓝标记优先
+		var want: Material = null
+		if flash > 0.05:
+			want = flash_mat
+		elif marked:
+			want = scan_mat
 		for m in char_meshes:
 			if m.material_override != want:
 				m.material_override = want
@@ -226,10 +299,22 @@ func _physics_process(delta: float) -> void:
 		var pulse := 0.9 + sin(phase * 3.0) * 0.1
 		eye_mat.emission_energy_multiplier = 2.8 * pulse
 
+func set_marked(v: bool) -> void:
+	marked = v
+
 func hit(dmg: float, head: bool, point: Vector3) -> void:
 	if dead:
 		return
-	hp -= dmg
+	# 防暴/BOSS 护甲只减免躯干伤害，爆头依旧是正解（与网页版 zedMul 规则一致）
+	var real := dmg
+	if bool(def.get("armor", false)) and not head:
+		real *= 0.52
+	if bool(def.get("boss", false)):
+		real *= 0.82
+	# ZED-TIME 的 SCAN 标记让被点名目标额外吃伤害
+	if marked:
+		real *= 1.18
+	hp -= real
 	flash = 1.0
 	main.fx_blood(point, head)
 	if hp <= 0.0:
@@ -244,8 +329,12 @@ func die(head: bool) -> void:
 	collision_layer = 0
 	head_area.collision_layer = 0
 	velocity = Vector3.ZERO
-	if anim != null:
-		anim.speed_scale = 0.0
+	if anim != null and anim.has_animation("Death"):
+		var da := anim.get_animation("Death")
+		da.loop_mode = Animation.LOOP_NONE
+		cur_clip = "Death"
+		anim.play("Death")
+		anim.speed_scale = 1.0
 	main.on_zed_killed(self, head)
 
 func flat_dist() -> float:

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://bk2616cnkj63v"
-path="res://.godot/imported/ZombieSmooth.glb-65c6b42d7435cedaca03902ed341fb50.scn"
+uid="uid://d2avckxmdek3r"
+path="res://.godot/imported/BlueSoldier_Male.glb-b2f0d26f9e20d122fb96b72c551b6ee0.scn"
 
 [deps]
 
-source_file="res://assets/characters/ZombieSmooth.glb"
-dest_files=["res://.godot/imported/ZombieSmooth.glb-65c6b42d7435cedaca03902ed341fb50.scn"]
+source_file="res://assets/characters/BlueSoldier_Male.glb"
+dest_files=["res://.godot/imported/BlueSoldier_Male.glb-b2f0d26f9e20d122fb96b72c551b6ee0.scn"]
 
 [params]
 

@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://rt76wmgy5u8p"
-path="res://.godot/imported/Zombie.glb-f2ea485a6510967c776b65562fe8d171.scn"
+uid="uid://k2pya7lgbuj5"
+path="res://.godot/imported/Soldier_Male.glb-b9c684a60c5099e59457fd94a56cf1b2.scn"
 
 [deps]
 
-source_file="res://assets/characters/Zombie.glb"
-dest_files=["res://.godot/imported/Zombie.glb-f2ea485a6510967c776b65562fe8d171.scn"]
+source_file="res://assets/characters/Soldier_Male.glb"
+dest_files=["res://.godot/imported/Soldier_Male.glb-b9c684a60c5099e59457fd94a56cf1b2.scn"]
 
 [params]
 
