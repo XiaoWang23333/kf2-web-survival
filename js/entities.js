@@ -18,25 +18,11 @@ function piece(parent,geo,m,x,y,z,part,cast){
 }
 
 /* ---------- shared material factory ---------- */
-/* CC0 Poly Haven surface maps give the rig real skin / fabric grain and normal
-   detail. lin(color) still carries the per-class tint, so all 16 zeds and the
-   3 squadmates stay readable at a glance. */
 function flesh(color){
-  return mat({map:KF.assets.charFlesh||KF.assets.flesh,
-    normalMap:KF.assets.charFleshN||null,normalScale:new T.Vector2(.42,.42),
-    color:lin(color),roughness:.94,metalness:0,
+  return mat({map:KF.assets.flesh,color:lin(color),roughness:.94,metalness:0,
     emissive:0x000000,emissiveIntensity:1});
 }
-function cloth(color){
-  return mat({map:KF.assets.charCloth||null,
-    normalMap:KF.assets.charClothN||null,normalScale:new T.Vector2(.32,.32),
-    color:lin(color),roughness:1,metalness:0});
-}
-function denim(color){
-  return mat({map:KF.assets.charDenim||null,
-    normalMap:KF.assets.charDenimN||null,normalScale:new T.Vector2(.38,.38),
-    color:lin(color),roughness:1,metalness:0});
-}
+function cloth(color){ return mat({color:lin(color),roughness:1,metalness:0}); }
 function steel(color){ return mat({color:lin(color||0x4c5257),roughness:.48,metalness:.82}); }
 const eyeMat=()=>new T.MeshBasicMaterial({color:0xffd24a,fog:false});
 const glowMat=(c,o)=>new T.MeshBasicMaterial({color:c,transparent:true,opacity:o===undefined?.55:o,fog:false});
@@ -46,7 +32,7 @@ const glowMat=(c,o)=>new T.MeshBasicMaterial({color:c,transparent:true,opacity:o
 function humanoid(cfg){
   const root=new T.Group();
   const skin=flesh(cfg.skin||0x9c4b42), clothM=cloth(cfg.shirt||0x2e3330);
-  const dark=denim(0x1b1e20), metal=steel(0x545a5e);
+  const dark=cloth(0x1b1e20), metal=steel(0x545a5e);
   const mats=[skin,clothM,dark,metal];
   const hits=[],pivots={},eyes=[];
   const tw=cfg.torso?cfg.torso[0]:.62, th=cfg.torso?cfg.torso[1]:.80, td=cfg.torso?cfg.torso[2]:.36;
@@ -138,48 +124,9 @@ function humanoid(cfg){
   /* collect all hit meshes (deduplicated) */
   const seen=new Set();
   root.traverse(o=>{ if(o.isMesh&&o.userData.part&&!seen.has(o)){seen.add(o);hits.push(o);} });
-  /* snapshot of the low-poly core so a CC0 realistic body can replace only the
-     visual shell while every hitscan mesh stays alive (r128 raycasts invisible
-     meshes, so hiding them does not change aiming or headshot logic) */
   const vis={root,body,skin,clothM,mats,hits,head:head,pivots,shadow,eyes,bodyBaseY:0,deathLift:.26,
     height:1.85,headY:1.62,radius:.42*bulk};
-  /* snapshot of the low-poly shell (ALL meshes, including eyes / hair / brow
-     that are not hit boxes) so a CC0 realistic body can replace only the visual
-     shell while every hitscan mesh stays alive (r128 raycasts invisible meshes,
-     so hiding them does not change aiming or headshot logic) */
-  const coreMeshes=[];body.traverse(o=>{if(o.isMesh)coreMeshes.push(o);});
-  vis.coreMeshes=coreMeshes;vis.coreHits=hits.slice();
   return vis;
-}
-
-/* ==================== PROPS FOLLOW THE SKELETON ====================
-   Per-class props (riot helmets/visors, slasher blades, scrake chainsaw, Hans'
-   launcher and shoulder armour, belly sacs) are built on the procedural hinge
-   pivots AFTER the low-poly shell snapshot. Once the realistic body is driven
-   by a real skeleton those pivots no longer describe where the limbs are, so
-   re-parent each visible prop onto the matching bone with attach() (which
-   preserves its world transform). Hit meshes ride along, so hit boxes and
-   headshot surfaces finally move with the animation too. */
-function attachPropsToBones(vis,sk){
-  const skel=sk.skeleton;
-  if(!skel||!vis.pivots)return;
-  const core=new Set(vis.coreMeshes),p=vis.pivots,props=[];
-  vis.body.traverse(o=>{
-    if(o.isMesh&&!o.isSkinnedMesh&&!core.has(o)&&o!==sk.mesh&&!o.userData.charSkin)props.push(o);
-  });
-  if(!props.length)return;
-  vis.root.updateMatrixWorld(true);
-  for(const o of props){
-    let n='Torso';
-    if(o.parent===p.head)n='Head';
-    else if(p.forearms&&p.forearms[0]===o.parent)n='LowerArmL';
-    else if(p.forearms&&p.forearms[1]===o.parent)n='LowerArmR';
-    else if(p.arms&&p.arms[0]===o.parent)n='UpperArmL';
-    else if(p.arms&&p.arms[1]===o.parent)n='UpperArmR';
-    else if(o.position.y>1.95)n='Neck';
-    const b=skel.getBoneByName(n);
-    if(b)b.attach(o);
-  }
 }
 
 /* ============================== AUTOMATIC GROUNDING ============================== */
@@ -442,21 +389,6 @@ KF.buildZed=function(key){
   }
   if(d.stealth){ vis.mats.forEach(m=>{m.transparent=true;}); }
 
-  /* CC0 realistic character replacement: swap the visual shell for a 1k-PBR
-     glTF body, keep every hit mesh (invisible but still raycastable), all the
-     per-class props and the full hinge animation of vis.body. */
-  if(KF.chars&&KF.chars.has(key)){
-    const sk=KF.chars.make(key,d,vis);
-    if(sk){
-      vis.body.add(sk.group);
-      vis.coreMeshes.forEach(o=>{o.visible=false;});
-      vis.mats.push(sk.material);
-      vis.charSkin=sk;
-      if(d.stealth)sk.material.transparent=true;
-      attachPropsToBones(vis,sk);
-    }
-  }
-
   groundZed(vis,key);
   vis.root.scale.setScalar(d.scale);
   vis.shadow.scale.setScalar(1/d.scale);
@@ -476,14 +408,13 @@ KF.buildZed=function(key){
   };
   vis.setFlash=(v)=>{
     vis.skin.emissive.setRGB(.085+v*.55,.014+v*.06,.012+v*.03);
-    if(vis.charSkin)vis.charSkin.material.emissive.setRGB(v*.22,v*.035,v*.025);
     vis.eyes.forEach(e=>e.color.setRGB(eyeBase[0],Math.max(0,eyeBase[1]-v*.55),Math.max(0,eyeBase[2]-v*.2)));
   };
   return vis;
 };
 
 /* ---------- zed animation ---------- */
-KF.animateZed=function(e,dt,t,nearCam){
+KF.animateZed=function(e,dt,t){
   const v=e.vis,p=v.pivots;
   if(e.dead){
     e.deadT+=dt;
@@ -501,55 +432,12 @@ KF.animateZed=function(e,dt,t,nearCam){
     /* slide the contact shadow under the fallen body */
     const sx=v.deathRotZ?-Math.sign(v.deathRotZ)*.9:0;
     v.shadow.position.x=U.damp(v.shadow.position.x,sx,4,dt);
-    /* A low-gain Death clip gives the limbs a dying flail while the validated
-       procedural side-fall (measured by groundZed) still lays the body down:
-       a full-weight skeletal collapse would double-drop the hips and leave the
-       corpse floating above its own shadow. */
-    if(v.charSkin&&v.charSkin.driver)
-      v.charSkin.driver.tick(dt,{action:'Death',rate:.82,gain:.30,oneshot:true});
     if(e.deadT>1.7){ const a=U.clamp(1-(e.deadT-1.7)/1.3,0,1); v.setAlpha(a); v.shadow.material.opacity=.42*a; }
     return;
   }
   const sp=e.speed*e.slowFactor, moving=e.moving?1:0;
   const phase=t*(4.0+sp*1.6)+e.seed;
   const amp=.34*moving*U.clamp(sp/2.2,.3,1.35);
-  /* Skeletal animation: one of 17 authored clips per state, crossfaded and
-     de-synced by a per-instance phase + rate. Crawlers keep a purpose-built
-     rigid crouch animation because their GLB is already posed on all fours. */
-  if(v.charSkin){
-    const sk=v.charSkin.group;
-    if(v.charSkin.driver){
-      let act='Idle',rate=U.clamp(.72+sp/3.1,.70,1.55),gain=1;
-      if(e.attackT>0){
-        /* At the 1.25m melee gap a full-strength swing drives bone-mounted
-           blades / shields through the camera near plane and cuts a huge flat
-           triangle across the screen. Blend the attack pose halfway back to the
-           bind pose only for zeds standing in the player's face. */
-        if(nearCam)gain=.52;
-        act=e.def.scream?'Victory':
-            (e.def.ranged||e.def.projectile)?'Shoot_OneHanded':
-            (e.def.dualBlade||e.def.blade||e.def.chainsaw||e.def.fists)?'SwordSlash':'Punch';
-        rate=1.15;
-      }else if(e.flash>.10||e.stagger>.20){act='RecieveHit';rate=1.20;}
-      else if(e.def.dodge&&moving&&e.dodgeT<.12){act='Roll';rate=1.05;}
-      else if(e.rage){act='Run';rate=1.28;}
-      else if(moving){
-        const carry=e.def.bloat||e.def.cyst||e.def.riot||e.def.pound;
-        act=sp>2.85?(carry?'Run_Carry':'Run'):(carry?'Walk_Carry':'Walk');
-      }else act='Idle';
-      v.charSkin.driver.tick(dt,{action:act,rate:rate,gain:gain,oneshot:false});
-      /* a whisper of whole-body sway on top of the skeleton keeps the crowd soft */
-      sk.rotation.z=U.damp(sk.rotation.z,Math.sin(phase*.5)*.016*moving,6,dt);
-    }else{
-      const ph=phase*.5,bx=v.charSkin.baseX||0,crawl=!!v.crawler;
-      const amp2=crawl?2.1:1;
-      sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.055*moving*amp2,6,dt);
-      sk.rotation.x=U.damp(sk.rotation.x,bx-(crawl?.11:.045)*moving-(e.attackT>0?(crawl?.26:.13):0),6,dt);
-      sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.028*moving*amp2,7,dt);
-      sk.position.y=U.damp(sk.position.y,(v.charSkin.baseY||0)+Math.abs(Math.sin(ph))*(crawl?.055:.022)*moving,8,dt);
-      sk.position.z=U.damp(sk.position.z,crawl?Math.sin(ph*.5)*.075*moving:0,5,dt);
-    }
-  }
   if(p.legs){
     for(let i=0;i<2;i++){
       const s=i?1:-1;
@@ -854,7 +742,7 @@ function allyTag(def){
 KF.buildAlly=function(key){
   const def=KF.ALLY_TYPES.find(d=>d.key===key)||KF.ALLY_TYPES[0];
   const root=new T.Group(),body=new T.Group();root.add(body);
-  const uni=cloth(def.hex),vest=denim(0x2b343b),dark=denim(0x171d22),
+  const uni=cloth(def.hex),vest=cloth(0x2b343b),dark=cloth(0x171d22),
         gear=steel(0x4a555e),boot=cloth(0x12171b),skin=flesh(0xc8a084),
         accent=glowMat(new T.Color(def.css).getHex(),.92);
   const mats=[uni,vest,dark,gear,boot,skin,accent];
@@ -911,9 +799,6 @@ KF.buildAlly=function(key){
     add(hp,bg(.045,.14,.03),accent,0,.20,.30);         /* medic cross on helmet */
   }
 
-  /* low-poly shell snapshot: everything built so far is replaced by a CC0
-     realistic soldier when one is loaded. The gun built below stays visible. */
-  const coreMeshes=[];body.traverse(o=>{if(o.isMesh)coreMeshes.push(o);});
   /* weapon: distinct per perk, muzzle points down +Z (the ally's facing) */
   const gun=new T.Group();gun.position.set(0,1.64,.74);body.add(gun);
   const gdark=steel(0x20262b),gmid=steel(0x3e474e);mats.push(gdark,gmid);
@@ -950,57 +835,18 @@ KF.buildAlly=function(key){
   shadow.rotation.x=-Math.PI/2;shadow.position.y=.02;root.add(shadow);
   const tag=allyTag(def);root.add(tag.sprite);
 
-  const out={def,root,body,legs,shins,arms,gun,muzzle,muzzleHalo,shadow,tag,
-    muzzleTip:muzzle,mats,coreMeshes:coreMeshes,charSkin:null,
-    flashT:0,downRot:(Math.random()<.5?-1:1)*1.42};
-  if(KF.chars&&KF.chars.hasAlly(def.key)){
-    const sk=KF.chars.makeAlly(def.key,def);
-    if(sk){body.add(sk.group);coreMeshes.forEach(o=>{o.visible=false;});
-      mats.push(sk.material);out.charSkin=sk;
-      /* the weapon rides the right hand bone, so muzzle flashes and tracers
-         originate from the animated firing pose instead of a fixed chest box */
-      const hand=sk.skeleton&&sk.skeleton.getBoneByName('FistR');
-      if(hand){root.updateMatrixWorld(true);hand.attach(gun);}
-    }
-  }
-  return out;
+  return {def,root,body,legs,shins,arms,gun,muzzle,muzzleHalo,shadow,tag,
+    muzzleTip:muzzle,mats,flashT:0,downRot:(Math.random()<.5?-1:1)*1.42};
 };
 
 KF.animateAlly=function(a,dt,t){
   const v=a.vis;
-  const sk=v.charSkin&&v.charSkin.group,driver=v.charSkin&&v.charSkin.driver;
-  if(sk){
-    const ph=t*(6.4+a.speed*1.1)+a.seed,walk=a.moving?1:0;
-    sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.018*walk,7,dt);
-    sk.rotation.x=U.damp(sk.rotation.x,-.022*walk-(v.flashT>0?.012:0),7,dt);
-    sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.010*walk,7,dt);
-  }
-  v.skinFlash=Math.max(0,(v.skinFlash||0)-dt);
-  v.reviveT=Math.max(0,(v.reviveT||0)-dt);
-  if(v.charSkin){
-    const m=v.charSkin.material,f=U.clamp(v.skinFlash/.18,0,1);
-    m.emissive.setRGB(f*.30+f*Math.sin(t*40)*.04,f*.045,f*.035);
-  }
-  /* 17-clip state machine: firing, reloading, hit reaction, Zed-Time flourish,
-     stand-up after a revive and downed defeat are all separate animations. */
-  if(driver){
-    let act='Idle',rate=U.clamp(.85+a.speed/7,.85,1.35),one=false;
-    if(a.down){act='Defeat';rate=1;one=true;}
-    else if(v.reviveT>0){act='StandUp';rate=1.1;one=true;}
-    else if(KF.ztAbilityActive){act='Victory';rate=1.05;one=true;}
-    else if(v.skinFlash>.05){act='RecieveHit';rate=1.2;}
-    else if(v.flashT>0){act='Shoot_OneHanded';rate=1.35;}
-    else if(a.reloading){act='PickUp';rate=1.15;}
-    else if(a.moving){act=a.speed>4.9?'Run':'Walk';}
-    driver.tick(dt,{action:act,rate:rate,oneshot:one,gain:a.down?.45:1});
-  }
   if(a.down){
     v.body.rotation.z=U.damp(v.body.rotation.z,v.downRot,6,dt);
     v.body.rotation.x=U.damp(v.body.rotation.x,.10,6,dt);
     v.body.position.y=U.damp(v.body.position.y,.30,5,dt);
     v.muzzle.visible=false;v.muzzleHalo.visible=false;
     v.shadow.position.x=U.damp(v.shadow.position.x,-Math.sign(v.downRot)*.7,4,dt);
-    if(sk)sk.rotation.x=U.damp(sk.rotation.x,-.18,4,dt);
     return;
   }
   v.body.rotation.z=U.damp(v.body.rotation.z,0,6,dt);

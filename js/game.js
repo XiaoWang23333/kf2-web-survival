@@ -969,8 +969,7 @@ function updateZeds(dt,rt){
        separation and the player's own movement can all shove a zed into the
        camera within a single frame */
     separateFromPlayer(e);
-    KF.animateZed(e,dt,S.gameT,
-      Math.hypot(e.pos.x-player.pos.x,e.pos.z-player.pos.z)<2.0);
+    KF.animateZed(e,dt,S.gameT);
   }
   /* boss bar */
   const boss=S.zeds.find(z=>z.def.boss&&!z.dead);
@@ -1043,7 +1042,6 @@ function renderSquad(){
 function hurtAlly(a,amount,from){
   if(!a||a.down||S.mode!=='playing')return;
   a.hp-=amount;
-  a.vis.skinFlash=.18;
   KF.fx.burst(a.pos.clone().setY(1.2),6,0xa8201c,2,.07,.5);
   if(a.hp<=0){a.hp=0;downAlly(a);}
   else renderSquad();
@@ -1059,7 +1057,6 @@ function downAlly(a){
 function reviveAlly(a,auto){
   if(!a||!a.down)return;
   a.down=false;a.downT=0;a.hp=Math.round(a.maxHp*(auto?.5:.62));
-  a.vis.reviveT=1.3;                     /* stand-up animation */
   a.fireCd=.6;a.healCd=3;a.ammo=a.def.mag;a.reloading=false;
   feed('<span style="color:#7fe0a0">'+a.name+
     (auto?' 自行归队 / BACK IN FIGHT':' 已救起 / REVIVED')+'</span>');
@@ -1360,7 +1357,6 @@ function activateZtAbilities(){
   const ab=S.ztAb;
   if(ab.active)endZtAbilities();
   ab.active=true;ab.shield=48;ab.ripple=0;ab.healT=1.15;
-  KF.ztAbilityActive=true;                 /* squad animation flourish */
   S.allies.forEach(a=>ztAddRing(a.pos,(ABIL[a.key]||ABIL.commando).color,a.key));
   ab.dome=ztMakeDome();
   ztHeal(28,true);
@@ -1416,7 +1412,6 @@ function endZtAbilities(){
   if(ab.dome){ztDispose(ab.dome);ab.dome=null;}
   S.zeds.forEach(z=>{z.marked=false;});
   ab.active=false;ab.shield=0;ab.ripple=0;ab.healT=0;ab.freeze=false;
-  KF.ztAbilityActive=false;
   if(D.ztAbilities)D.ztAbilities.classList.remove('on');
   S.squadCache='';renderSquad();
 }
@@ -1700,8 +1695,6 @@ function startGame(){
   S.dmgMul=1;S.speedMul=1;S.medCdMul=1;S.grenadesLeft=3;S.medCd=0;S.recoil=0;S.recoilPitch=0;S.kick=0;
   S.wpn=makeWeapons();
   S.cur=0;S.view.forEach((v,i)=>v.group.visible=i===0);
-  (S.specimens||[]).forEach(sp=>{sp.visible=false;});
-  if(S.specimenLight)S.specimenLight.visible=false;
   player.pos.set(0,1.7,22);player.vel.set(0,0,0);player.vy=0;
   player.yaw=0;player.pitch=0;player.hp=100;player.armor=75;player.grounded=true;
   spawnSquad();
@@ -1728,8 +1721,6 @@ function endGame(win){
   D.ztOverlay.classList.remove('on');clearInput();
   if(document.pointerLockElement===canvas)document.exitPointerLock();
   show(D.hud,false);show(D.end,true);show(D.bossBox,false);
-  (S.specimens||[]).forEach(sp=>{sp.visible=true;});
-  if(S.specimenLight)S.specimenLight.visible=true;
   D.endTitle.className='kf-title '+(win?'win':'dead');
   D.endTitle.innerHTML=win?'YOU <span>SURVIVED</span>':'YOU <span>DIED</span>';
   D.endStats.innerHTML=
@@ -1916,15 +1907,9 @@ function loop(now){
     hudFrame(rt);
   }
   if(S.mode==='loading'||S.mode==='menu'||S.mode==='end'){
-    /* the cover gallery idles / breathes instead of standing frozen */
-    (S.specimens||[]).forEach((sp,i)=>{
-      const d=sp.userData&&sp.userData.driver;
-      if(d)d.tick(rt,{action:i%7===3?'Walk':'Idle',rate:.55+(i%3)*.10,oneshot:false});
-    });
     const a=S.realT*.11;
-    /* closer orbit so the CC0 character gallery actually reads on the cover */
-    camera.position.set(Math.cos(a)*19.5,7.6+Math.sin(a*.6)*1.3,Math.sin(a)*19.5);
-    camera.lookAt(0,1.9,0);
+    camera.position.set(Math.cos(a)*27,10.8+Math.sin(a*.6)*1.6,Math.sin(a)*27);
+    camera.lookAt(0,2.2,0);
     camera.fov=68;camera.updateProjectionMatrix();
     /* 离开对局后收回镜头特效，避免菜单/结算继承 ADS 景深或冲刺模糊 */
     P.params.ads=U.damp(P.params.ads,0,8,rt);
@@ -1943,37 +1928,9 @@ $('btnCloseTrader').onclick=closeTrader;
 function popout(){try{window.open(location.href,'_blank');}catch(e){}}
 $('btnPopout').onclick=popout;
 $('btnPopoutMenu').onclick=popout;
-function addSpecimens(){
-  if(!KF.chars||!KF.chars.ready||S.specimens&&S.specimens.length)return;
-  S.specimens=[];
-  const keys=['zman','zwoman','office','shambler','crawler','soldier','sciSoldier','rescuer'];
-  keys.forEach((k,i)=>{
-    const a=Math.PI*2*i/keys.length+.28,r=11.5;
-    const sp=KF.chars.specimen(k);
-    if(sp){const s=k==='crawler'?.9:1.05;
-      sp.scale.setScalar(s);
-      sp.position.set(Math.cos(a)*r,.95*s,Math.sin(a)*r);
-      sp.rotation.y=-a+Math.PI/2;
-      scene.add(sp);S.specimens.push(sp);}
-  });
-  if(!S.specimenLight){
-    const key=new T.PointLight(0xff6a3c,2.6,24,2);key.position.set(8,4.6,7);
-    scene.add(key);S.specimenLight=key;
-  }
-  if(S.mode!=='menu'&&S.mode!=='end'&&S.mode!=='loading'){
-    S.specimens.forEach(sp=>{sp.visible=false;});
-    S.specimenLight.visible=false;
-  }
-}
 function boot(){
   S.mode='menu';
   spawnSquad();            /* squad stands guard behind the menu backdrop too */
-  /* CC0 realistic "specimens": a gallery around the menu camera's orbit radius,
-     so the cover / end screen always has a couple of near-field horror silhouettes
-     instead of three tiny figures lost at the far end of the arena. glTF parses
-     after the menu boots, so this is hooked to the character-ready callback. */
-  addSpecimens();
-  if(KF.chars&&!KF.chars.ready)KF.chars.onReady=addSpecimens;
   S.view.forEach(v=>v.group.visible=false);
   show(D.loading,false);show(D.menu,true);
   updateAmmoHUD();

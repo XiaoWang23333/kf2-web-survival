@@ -182,7 +182,6 @@ A.allyShot=function(kind){
 /* ============================== ASSETS ============================== */
 KF.assets={}; KF.ready=false; KF.onReady=null;
 const manager=new THREE.LoadingManager();
-KF.assets.manager=manager;   /* GLTFLoader registers its embedded images here too */
 manager.onProgress=(url,loaded,total)=>{
   const pct=Math.round(loaded/total*100), b=U.el('loadBar'), t=U.el('loadText');
   if(b) b.style.width=pct+'%'; if(t) t.textContent='正在准备战场… '+pct+'%';
@@ -208,14 +207,6 @@ load('wall','wall_diff.jpg',6);
 load('metal','metal_diff.jpg',2);
 load('metalN','metal_nor.jpg',2,false);
 load('rust','rust_diff.jpg',2);
-/* CC0 character surface maps (Poly Haven), embedded in vendor/characters.js */
-load('charFlesh','charFlesh.jpg',1.6);
-load('charFleshN','charFleshN.jpg',1.6,false);
-load('charCloth','charCloth.jpg',2.2);
-load('charClothN','charClothN.jpg',2.2,false);
-load('charDenim','charDenim.jpg',1.7);
-load('charDenimN','charDenimN.jpg',1.7,false);
-load('charGrime','charGrime.jpg',1.4);
 KF.assets.flesh=U.makeFleshTexture();
 KF.assets.blood=U.makeBloodTexture();
 KF.assets.noise=U.makeNoiseTexture();
