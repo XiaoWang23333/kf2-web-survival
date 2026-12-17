@@ -613,12 +613,6 @@ function zedBaseAlpha(e){
     +Math.sin(S.gameT*2.2+e.seed)*.06,0,1);
 }
 function cameraFade(e){
-  if(e.dead){
-    /* death fade owns alpha from deadT 1.7s; hand the stealth base back now */
-    if(e.fadeA!==undefined){e.fadeA=undefined;e.vis.setAlpha(zedBaseAlpha(e));}
-    if(e.camHidden){e.camHidden=false;e.vis.root.visible=true;}
-    return;
-  }
   camera.getWorldDirection(_fadeDir);
   const dx=e.pos.x-camera.position.x,dz=e.pos.z-camera.position.z;
   const d=Math.hypot(dx,dz)||.001;
@@ -638,6 +632,20 @@ function cameraFade(e){
   const a=U.clamp(Math.pow(near,2.6)*(1-(1-align)*.15),0,1);
   const hidden=a<=.12;
   if(hidden!==!!e.camHidden){e.camHidden=hidden;e.vis.root.visible=!hidden;}
+  if(e.dead){
+    /* A zed killed at the contact gap used to pop straight from an invisible
+       ghost to a fully opaque corpse: the dead branch handed alpha back to
+       zedBaseAlpha() on the very next frame, and the fallen torso stayed on
+       screen for 3.2s as a red plate. Keep the same distance fade for corpses
+       and multiply it by the existing death fade (animateZed owns alpha from
+       deadT 1.7s). At normal range nothing changes: death fade still owns it. */
+    if(a>=.999){e.fadeA=undefined;return;}
+    e.fadeA=a;
+    const death=e.deadT>1.7?U.clamp(1-(e.deadT-1.7)/1.3,0,1):1;
+    e.vis.setAlpha(zedBaseAlpha(e)*death*a);
+    e.vis.shadow.material.opacity=.42*death*a;
+    return;
+  }
   if(a>=.999&&e.fadeA===undefined)return;
   e.fadeA=a>=.999?undefined:a;
   e.vis.setAlpha(zedBaseAlpha(e)*a);

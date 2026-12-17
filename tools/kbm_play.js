@@ -201,6 +201,13 @@ async function main(){
             var dx=z.pos.x-c[0],dz=z.pos.z-c[2],dd=Math.hypot(dx,dz)||.001;
             if(dd<1.6&&(dx*fx+dz*fz)/dd>.55&&!z.vis.root.visible)n++;});
           return n;})(),
+        /* a corpse that died at the contact gap must stay faded instead of
+           popping back to an opaque red plate over the crosshair */
+        corpsePlate:(function(){var c=KF.debugView().cam,n=0;
+          KF.debugZeds().forEach(function(z){if(!z.dead||!z.vis.root.visible)return;
+            var dd=Math.hypot(z.pos.x-c[0],z.pos.z-c[2])||.001;
+            if(dd<1.8&&(z.vis.mats[0].opacity||0)>.12)n++;});
+          return n;})(),
         postDmg:KF.post.params.damage,
         aimBlock:(KF.debugAimCorridor?KF.debugAimCorridor():[]).length,
         occBlock:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
@@ -267,6 +274,8 @@ async function main(){
   if(shallow>=2)findings.push('贴脸 Zed 淡出过浅 '+shallow+' 次采样');
   const ghosted=telemetry.filter(t=>t.faceNear>0&&t.fadeMin<=.10&&!t.faceHidden).length;
   if(ghosted>=2)findings.push('贴脸 Zed 全透明仍参与渲染 '+ghosted+' 次采样');
+  const corpse=telemetry.filter(t=>t.mode==='playing'&&t.corpsePlate>0).length;
+  if(corpse>=2)findings.push('贴脸尸体不透明糊屏 '+corpse+' 次采样');
   /* after a pause/resume the mouse must still be locked, otherwise the cursor
      stalls at the screen edge and real mouse look is gone */
   const noLock=telemetry.filter(t=>t.mode==='playing'&&!t.locked&&t.lockFailed).length;
