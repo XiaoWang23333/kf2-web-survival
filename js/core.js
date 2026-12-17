@@ -218,7 +218,7 @@ KF.mat=mat;
 /* ============================== WORLD ============================== */
 const W = KF.world = {
   scene:null, colliders:[], spawnPoints:[], alarms:[], flickerLights:[],
-  rain:null, dust:null, bloodDecals:[], time:0
+  rain:null, dust:null, bloodDecals:[], occluders:[], time:0
 };
 
 function box(w,h,d,m,x,y,z,cast,receive){
@@ -233,6 +233,53 @@ function cyl(rt,rb,h,seg,m,x,y,z,cast){
 }
 W.cyl=cyl;
 function addCollider(x,z,w,d){ W.colliders.push({minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2}); }
+
+/* A solid cover prop pressed against the camera paints its texture over the
+   whole screen (a 2.9m container at the .42m player radius covers 100% of a
+   76deg FOV). Only these props get PRIVATE material copies, so a near-camera
+   fade never dims the shared wall / rib / pipe materials. Colliders, shadows
+   and hit boxes are untouched: the prop is still physically there. */
+function registerOccluder(roots,x,z,w,d){
+  const byOrig=new Map(),mats=[];
+  (Array.isArray(roots)?roots:[roots]).forEach(root=>{
+    const list=[];root.traverse(o=>{if(o.isMesh)list.push(o);});
+    list.forEach(o=>{
+      let m=byOrig.get(o.material);
+      if(!m){
+        m=o.material.clone();
+        m.userData.kfOpaque={transparent:m.transparent,opacity:m.opacity,depthWrite:m.depthWrite};
+        byOrig.set(o.material,m);mats.push(m);
+      }
+      o.material=m;
+    });
+  });
+  W.occluders.push({mats:mats,minX:x-w/2,maxX:x+w/2,minZ:z-d/2,maxZ:z+d/2,a:1});
+}
+const _occDir=new THREE.Vector3();
+W.updateCameraOcclusion=function(cam){
+  if(cam)cam.getWorldDirection(_occDir);
+  for(const o of W.occluders){
+    let a=1;
+    if(cam){
+      const nx=U.clamp(cam.position.x,o.minX,o.maxX),nz=U.clamp(cam.position.z,o.minZ,o.maxZ);
+      const dx=nx-cam.position.x,dz=nz-cam.position.z,dd=Math.hypot(dx,dz)||.001;
+      const dot=(dx*_occDir.x+dz*_occDir.z)/dd;
+      /* only props straight in front, never the wall you are sliding along */
+      const align=U.clamp((dot-.25)/.35,0,1);
+      const near=U.clamp(Math.pow(U.clamp((dd-.42)/1.90,0,1),1.5),.07,1);
+      a=1-(1-near)*align;
+    }
+    if(Math.abs(a-o.a)<.004)continue;
+    const was=o.a;o.a=a;
+    for(const m of o.mats){
+      const orig=m.userData.kfOpaque;
+      if((was>=.999)!==(a>=.999))m.needsUpdate=true;
+      m.transparent=a<.999||orig.transparent;
+      m.opacity=orig.opacity*a;
+      m.depthWrite=a>=.999&&orig.depthWrite;
+    }
+  }
+};
 
 W.build=function(scene){
   W.scene=scene; const S=scene;
@@ -338,6 +385,7 @@ W.build=function(scene){
     }
     const top=new THREE.Mesh(new THREE.BoxGeometry(w+.1,.16,d+.1),darkMat); top.position.y=h+.08; g.add(top);
     addCollider(x,z,rot?d:w,rot?w:d);
+    registerOccluder(g,x,z,rot?d:w,rot?w:d);
     return g;
   }
   container(-13,-9,0,7.2,2.9,2.7,metalMat);
@@ -353,11 +401,13 @@ W.build=function(scene){
     const s=U.rand(1.1,1.7), h=U.rand(1.0,1.7);
     const c=box(s,h,s,crateMat,x,h/2,z,true,true); c.rotation.y=U.rand(-.35,.35);
     /* plank strips */
+    const parts=[c];
     for(let k=0;k<2;k++){
       const t=box(s+.04,.09,.09,darkMat,x,h*(.25+k*.5),z+s/2,false,false);
-      t.rotation.y=c.rotation.y;
+      t.rotation.y=c.rotation.y;parts.push(t);
     }
     addCollider(x,z,s,s);
+    registerOccluder(parts,x,z,s+.1,s+.1);
   });
 
   /* barrels */
@@ -367,9 +417,10 @@ W.build=function(scene){
     if(Math.abs(x)<4&&Math.abs(z)<4) continue;
     const b=cyl(.42,.42,1.15,12,barrelMat,x,.575,z,true);
     b.rotation.y=U.rand(0,3);
-    cyl(.435,.435,.09,12,darkMat,x,.25,z,false);
-    cyl(.435,.435,.09,12,darkMat,x,.92,z,false);
+    const r1=cyl(.435,.435,.09,12,darkMat,x,.25,z,false);
+    const r2=cyl(.435,.435,.09,12,darkMat,x,.92,z,false);
     addCollider(x,z,.85,.85);
+    registerOccluder([b,r1,r2],x,z,.88,.88);
   }
 
   /* pipes running along walls */

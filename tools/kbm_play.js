@@ -197,6 +197,8 @@ async function main(){
           return +m.toFixed(3);})(),
         postDmg:KF.post.params.damage,
         aimBlock:(KF.debugAimCorridor?KF.debugAimCorridor():[]).length,
+        occBlock:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
+          return o.d<1.15&&o.dot>.45&&o.a>.35;}).length,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
@@ -250,6 +252,10 @@ async function main(){
   /* a squadmate parked on the aim line hides the zed under the crosshair */
   const alliesBlock=telemetry.filter(t=>t.mode==='playing'&&t.aimBlock>0).length;
   if(alliesBlock>=3)findings.push('队友挡准星 '+alliesBlock+' 次采样');
+  /* a container / barrel pressed against the camera must fade, otherwise its
+     texture replaces the whole battlefield */
+  const propBlock=telemetry.filter(t=>t.mode==='playing'&&t.occBlock>0).length;
+  if(propBlock>=2)findings.push('近镜道具挡视野 '+propBlock+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

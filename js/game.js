@@ -205,6 +205,15 @@ window.KF.debugResetAim=()=>{
 window.KF.debugAllyGap=()=>S.allies.map(a=>({
   name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
   visible:a.root.visible,gap:ALLY_GAP}));
+/* read-only probe for near-camera cover-prop fades */
+window.KF.debugOccluders=()=>{
+  const dir=camera.getWorldDirection(new T.Vector3());
+  return W.occluders.map(o=>{
+    const nx=U.clamp(camera.position.x,o.minX,o.maxX),nz=U.clamp(camera.position.z,o.minZ,o.maxZ);
+    const dx=nx-camera.position.x,dz=nz-camera.position.z,d=Math.hypot(dx,dz)||.001;
+    return {a:+o.a.toFixed(3),d:+d.toFixed(3),dot:+((dx*dir.x+dz*dir.z)/d).toFixed(3)};
+  });
+};
 /* number of squadmates whose torso sits on the crosshair corridor */
 window.KF.debugAimCorridor=()=>{
   const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
@@ -2066,6 +2075,9 @@ function loop(now){
     P.params.speed=U.damp(P.params.speed,0,8,rt);
     P.params.lens=U.damp(P.params.lens,.55,8,rt);
   }
+  /* Fade only cover props that sit right on the camera plane; restore all of
+     them outside a live round (trader/menu/end screens). */
+  W.updateCameraOcclusion(S.mode==='playing'?camera:null);
   W.update(rt,S.realT);
   P.render(S.realT);
 }
