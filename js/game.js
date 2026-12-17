@@ -205,6 +205,18 @@ window.KF.debugResetAim=()=>{
 window.KF.debugAllyGap=()=>S.allies.map(a=>({
   name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
   visible:a.root.visible,gap:ALLY_GAP}));
+/* number of squadmates whose torso sits on the crosshair corridor */
+window.KF.debugAimCorridor=()=>{
+  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  const rx=Math.cos(player.yaw),rz=-Math.sin(player.yaw),out=[];
+  for(const a of S.allies){
+    if(a.down)continue;
+    const dx=a.pos.x-player.pos.x,dz=a.pos.z-player.pos.z;
+    const fwd=dx*fx+dz*fz,side=dx*rx+dz*rz;
+    if(fwd>2&&fwd<9&&Math.abs(side)<1.0)out.push(a.name);
+  }
+  return out;
+};
 window.KF.debugView=()=>{
   const v=curV();
   return {fov:+camera.fov.toFixed(2),near:camera.near,
@@ -1320,6 +1332,24 @@ function updateSquadHint(){
    horizontal gap every frame with the player as the highest priority —
    the same rule that keeps zeds out of the eye. Applies to downed mates too. */
 const ALLY_GAP=1.95;
+/* The medic's formation slot sits on the aim line 5.6 m ahead, so its torso
+   permanently covers the crosshair and the zed behind it. Ally bodies are not
+   in the hitscan list: the player would be firing at an opaque silhouette.
+   Clear a narrow corridor in front of the camera with a purely lateral nudge —
+   same priority as the radial gap, no change to formation, damage, AI or range. */
+const AIM_CORRIDOR=1.30;
+function clearAimCorridor(a){
+  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  const rx=Math.cos(player.yaw),rz=-Math.sin(player.yaw);
+  const dx=a.pos.x-player.pos.x,dz=a.pos.z-player.pos.z;
+  const fwd=dx*fx+dz*fz;
+  if(fwd<2||fwd>9)return;
+  const side=dx*rx+dz*rz;
+  if(Math.abs(side)>=AIM_CORRIDOR)return;
+  const shift=(side>=0?1:-1)*AIM_CORRIDOR-side;
+  a.pos.x+=rx*shift;a.pos.z+=rz*shift;
+  W.resolveCircle(a.pos,.40);
+}
 function keepAllyOutOfCamera(a){
   const apx=a.pos.x-player.pos.x,apz=a.pos.z-player.pos.z;
   let apd=Math.hypot(apx,apz);
@@ -1334,6 +1364,7 @@ function keepAllyOutOfCamera(a){
       a.pos.z=player.pos.z+nz/nd*ALLY_GAP;
     }
   }
+  clearAimCorridor(a);
   a.root.visible=Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z)>1.05;
   a.root.position.copy(a.pos);
 }

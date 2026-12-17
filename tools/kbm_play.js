@@ -196,6 +196,7 @@ async function main(){
               m=Math.min(m,z.fadeA===undefined?(z.vis.mats[0].opacity||1):z.fadeA);});
           return +m.toFixed(3);})(),
         postDmg:KF.post.params.damage,
+        aimBlock:(KF.debugAimCorridor?KF.debugAimCorridor():[]).length,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
@@ -246,6 +247,9 @@ async function main(){
      stalls at the screen edge and real mouse look is gone */
   const noLock=telemetry.filter(t=>t.mode==='playing'&&!t.locked&&t.lockFailed).length;
   if(noLock>=2)findings.push('鼠标锁定丢失 '+noLock+' 次采样');
+  /* a squadmate parked on the aim line hides the zed under the crosshair */
+  const alliesBlock=telemetry.filter(t=>t.mode==='playing'&&t.aimBlock>0).length;
+  if(alliesBlock>=3)findings.push('队友挡准星 '+alliesBlock+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},
