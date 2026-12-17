@@ -210,6 +210,8 @@ async function main(){
         occSide:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
           return o.d<.85&&o.dot<=.45&&o.a>.45;}).length,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
+        /* fraction of the central viewing band actually covered by the viewmodel */
+        viewAim:KF.debugViewAim?KF.debugViewAim():0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
     if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
@@ -271,6 +273,11 @@ async function main(){
   if(propBlock>=2)findings.push('近镜道具挡视野 '+propBlock+' 次采样');
   const sideBlock=telemetry.filter(t=>t.mode==='playing'&&t.occSide>0).length;
   if(sideBlock>=2)findings.push('侧向贴脸道具挡视野 '+sideBlock+' 次采样');
+  /* a melee blade held upright just right of the crosshair hides the zed the
+     player is aiming at; the view weapon must stay in the lower-right corner */
+  const vmAim=telemetry.filter(t=>t.mode==='playing'&&
+    (t.wpn==='knife'||t.wpn==='katana')&&t.viewAim>.08).length;
+  if(vmAim>=2)findings.push('近战视图模型挡住准星区域 '+vmAim+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

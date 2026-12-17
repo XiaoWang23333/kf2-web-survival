@@ -721,8 +721,12 @@ KF.buildViewWeapon=function(id){
   M.forEach(m=>{if(m.isMeshStandardMaterial){
     m.emissive=new T.Color(0x0a1016);m.emissiveIntensity=.55;}});
   g.scale.setScalar(.66);
+  /* 近战刀身原本竖直立在准星右侧，成了一块挡住 Zed 的不透明长板；
+     把 rig 斜置并下移到右下角，让刀读起来是武器而不是视野里的墙。 */
+  const melee=id==='knife'||id==='katana';
+  if(melee)rig.rotation.z=id==='knife'?.62:.34;
   return {group:g,rig:rig,muzzle:flash,flashCore:core,flashStar:star,mats:M,
-    base:new T.Vector3(.27,-.25,-.60)};
+    base:melee?new T.Vector3(.34,-.36,-.60):new T.Vector3(.27,-.25,-.60)};
 };
 
 /* ============================== PROJECTILES ============================== */

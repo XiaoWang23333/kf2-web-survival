@@ -240,6 +240,22 @@ window.KF.debugView=()=>{
     landKick:+S.landKick.toFixed(3),viewKick:+S.viewKick.toFixed(3),
     sway:[+S.swayVX.toFixed(4),+S.swayVY.toFixed(4)]};
 };
+/* how much of the central viewing band the held view weapon actually covers:
+   35 rays through the band, hit-tested against the real viewmodel meshes */
+window.KF.debugViewAim=()=>{
+  camera.updateMatrixWorld(true);
+  const v=S.view.find(o=>o.group.visible);
+  if(!v)return 0;
+  const ray=new T.Raycaster(),ndc=new T.Vector2();
+  let hit=0,total=0;
+  for(let i=0;i<7;i++)for(let j=0;j<5;j++){
+    ndc.set((.35+(i+.5)/7*.35)*2-1,1-(.20+(j+.5)/5*.50)*2);
+    ray.setFromCamera(ndc,camera);
+    if(ray.intersectObject(v.group,true).length)hit++;
+    total++;
+  }
+  return +(hit/total).toFixed(3);
+};
 /* --- squad UI / wave transition / zed-time ability probes --- */
 window.KF.debugTagInfo=()=>S.allies.map(a=>({
   name:a.name,text:!!a.vis.tag.sprite.userData.text,
