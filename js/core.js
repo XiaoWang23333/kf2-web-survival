@@ -267,7 +267,14 @@ W.updateCameraOcclusion=function(cam){
       /* only props straight in front, never the wall you are sliding along */
       const align=U.clamp((dot-.25)/.35,0,1);
       const near=U.clamp(Math.pow(U.clamp((dd-.42)/1.90,0,1),1.5),.07,1);
-      a=1-(1-near)*align;
+      /* A prop whose nearest edge is ~0.4-1.5m from the eye paints a huge
+         part of the screen even at 90deg off the aim line: a 7.2m rust
+         container 0.42m to the side covers ~40% of a 76deg FOV. Very close
+         props therefore fade on distance alone; the directional gate takes
+         over past ~1.55m so cover at normal range stays fully solid.
+         Colliders, shadows and hit boxes are still untouched. */
+      const close=U.clamp((1.55-dd)/.95,0,1);
+      a=1-(1-near)*Math.max(align,close);
     }
     if(Math.abs(a-o.a)<.004)continue;
     const was=o.a;o.a=a;

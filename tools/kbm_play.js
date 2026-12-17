@@ -205,6 +205,10 @@ async function main(){
         aimBlock:(KF.debugAimCorridor?KF.debugAimCorridor():[]).length,
         occBlock:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
           return o.d<1.15&&o.dot>.45&&o.a>.35;}).length,
+        /* a cover prop pressed against the camera from the side still covers
+           a third of the screen; it must fade even though it is off-axis */
+        occSide:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
+          return o.d<.85&&o.dot<=.45&&o.a>.45;}).length,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
@@ -265,6 +269,8 @@ async function main(){
      texture replaces the whole battlefield */
   const propBlock=telemetry.filter(t=>t.mode==='playing'&&t.occBlock>0).length;
   if(propBlock>=2)findings.push('近镜道具挡视野 '+propBlock+' 次采样');
+  const sideBlock=telemetry.filter(t=>t.mode==='playing'&&t.occSide>0).length;
+  if(sideBlock>=2)findings.push('侧向贴脸道具挡视野 '+sideBlock+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},
