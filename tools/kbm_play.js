@@ -212,6 +212,8 @@ async function main(){
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         /* fraction of the central viewing band actually covered by the viewmodel */
         viewAim:KF.debugViewAim?KF.debugViewAim():0,
+        /* chain melee hits must refresh the camera punch instead of stacking it */
+        viewKick:v.viewKick,shake:v.shake,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
     if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
@@ -278,6 +280,11 @@ async function main(){
   const vmAim=telemetry.filter(t=>t.mode==='playing'&&
     (t.wpn==='knife'||t.wpn==='katana')&&t.viewAim>.08).length;
   if(vmAim>=2)findings.push('近战视图模型挡住准星区域 '+vmAim+' 次采样');
+  /* viewKick only ever comes from taking a hit: a single hit is .65, so any
+     reading above 1 means a swarm stacked the 41Hz camera wobble, FOV pulse
+     and radial blur on top of each other while the player tried to aim */
+  const kicked=telemetry.filter(t=>t.viewKick>1||t.shake>1.2).length;
+  if(kicked>=2)findings.push('连续受击镜头冲击叠加 '+kicked+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

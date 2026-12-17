@@ -238,6 +238,8 @@ window.KF.debugView=()=>{
          muzzleWorld:v.muzzle.getWorldPosition(new T.Vector3()).toArray().map(n=>+n.toFixed(3))},
     post:{ads:P.params.ads,speed:P.params.speed,lens:P.params.lens},
     landKick:+S.landKick.toFixed(3),viewKick:+S.viewKick.toFixed(3),
+    shake:+S.shake.toFixed(3),kickYaw:+S.kickYaw.toFixed(4),
+    kickPitch:+S.kickPitch.toFixed(4),recoilPitch:+S.recoilPitch.toFixed(4),
     sway:[+S.swayVX.toFixed(4),+S.swayVY.toFixed(4)]};
 };
 /* how much of the central viewing band the held view weapon actually covers:
@@ -982,12 +984,15 @@ function hurtPlayer(amount,from){
   /* Damage veil must not stack: chain melee hits used to pin it at 1.4 and
      wash the whole screen red, hiding the zed that is actually hitting you.
      One hit sets a readable level, repeat hits only refresh it, and it clears
-     quickly once the hits stop. Directional indicator / kick / shake unchanged. */
-  S.damageFlash=.62;S.shake+=.22;A.hurt();
-  /* 受击镜头冲击：短促的偏航/俯仰与回弹，让伤害有"被打歪"的体感 */
-  S.viewKick=Math.min(1.5,S.viewKick+.65);
+     quickly once the hits stop. Directional indicator / damage / armour unchanged. */
+  S.damageFlash=.62;S.shake=Math.min(.85,S.shake+.22);A.hurt();
+  /* 受击镜头冲击：短促的偏航/俯仰与回弹，让伤害有"被打歪"的体感。
+     被一群 Zed 连击时不能把冲击累加：viewKick 曾冲到 1.5，41Hz 的镜头
+     抖动、FOV 脉冲与后处理径向模糊叠在红晕上，准星根本稳不住。单次受击
+     保持原来的手感，连续受击只刷新冲击，各通道原有衰减不变。 */
+  S.viewKick=Math.max(S.viewKick,.65);
   S.kickYaw=U.rand(-.035,.035);S.kickPitch=U.rand(-.028,.028);
-  S.roll+=U.rand(-.012,.012);
+  S.roll=U.clamp(S.roll+U.rand(-.012,.012),-.045,.045);
   /* directional damage indicator */
   const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   const rx=Math.cos(player.yaw),rz=-Math.sin(player.yaw);
