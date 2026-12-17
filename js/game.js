@@ -611,12 +611,14 @@ function cameraFade(e){
      gating the fade on how well the zed aligns with the aim direction was not
      enough either — a zed 75deg off-axis still sweeps a torso across the
      centre of the screen at that range. Distance therefore owns the fade now,
-     with only a small alignment bias. Alpha is continuous from ~2.05m down
-     to the gap, so there is no pop; gap, hit boxes, damage and AI are
+     with only a small alignment bias. A linear ramp still left .27-.47 alpha
+     at 1.4-1.6m, where a torso already covers most of the screen, so the
+     ramp is eased: hidden through ~1.6m, back to solid at ~2.05m. Alpha stays
+     continuous so there is no pop; gap, hit boxes, damage and AI are
      untouched (Raycaster uses the explicit S.hitMeshes list). */
   const near=U.clamp((d-1.20)/.85,0,1);
-  const a=U.clamp(near*(1-(1-align)*.15),0,1);
-  const hidden=a<=.10;
+  const a=U.clamp(Math.pow(near,2.6)*(1-(1-align)*.15),0,1);
+  const hidden=a<=.12;
   if(hidden!==!!e.camHidden){e.camHidden=hidden;e.vis.root.visible=!hidden;}
   if(a>=.999&&e.fadeA===undefined)return;
   e.fadeA=a>=.999?undefined:a;
