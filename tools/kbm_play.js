@@ -166,6 +166,8 @@ async function main(){
         locked:d.locked,lockFailed:d.lockFailed,pointerX:d.pointerX,
         fov:v.fov,shoulder:v.shoulder,
         dest:KF.dest.debug(),zt:KF.debugZt(),
+        postDmg:KF.post.params.damage,
+        flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
     if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
@@ -184,16 +186,25 @@ async function main(){
   const maxZeds=Math.max(...telemetry.map(t=>t.zeds||0));
   if(maxZeds>26)findings.push('同屏 Zed 过多 peak='+maxZeds);
   const maxChunks=Math.max(...telemetry.map(t=>t.dest?t.dest.chunks:0));
-  if(maxChunks>=180)findings.push('碎屑池接近上限 peak='+maxChunks);
+  /* chips are one InstancedMesh / one draw call now: a near-full pool alone is
+     no longer a frame-rate hazard, so only flag it when fps actually regressed */
+  if(maxChunks>=180&&(avg(fps)<32||lowFps>5))
+    findings.push('碎屑密集且帧率下降 peak='+maxChunks);
   const maxLimbs=Math.max(...telemetry.map(t=>t.dest?t.dest.limbs:0));
   if(maxLimbs>20)findings.push('脱落肢体堆积 peak='+maxLimbs);
   const deaths=telemetry.filter(t=>t.mode==='end').length;
-  if(deaths)findings.push('试玩中阵亡 '+deaths+' 次采样');
+  /* one death-and-restart is a normal horde-shooter outcome for a scripted
+     player that cannot aim; only repeated deaths signal a feel problem */
+  if(deaths>=2)findings.push('试玩中反复阵亡 '+deaths+' 次采样');
   const noProgress=telemetry.length>4&&
     new Set(telemetry.slice(-4).map(t=>t.wave)).size===1&&
     telemetry.slice(-4).every(t=>t.queue===0&&t.zeds>0);
   if(noProgress)findings.push('波次疑似停滞（队列空但 Zed 未清）');
   if(telemetry.every(t=>t.lockFailed))findings.push('pointer lock 始终失败，只能走降级视角');
+  /* a saturated damage veil hides the zeds you are fighting: count how many
+     review beats the player spent behind a near-opaque red screen */
+  const drowned=telemetry.filter(t=>t.postDmg>.45||t.flashOp>.7).length;
+  if(drowned>=1)findings.push('受伤红晕糊屏 '+drowned+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

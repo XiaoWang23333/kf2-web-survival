@@ -867,7 +867,11 @@ function hurtPlayer(amount,from){
   }
   const absorbed=Math.min(player.armor,amount*.75);
   player.armor-=absorbed;player.hp-=amount-absorbed;
-  S.damageFlash=Math.min(1.4,S.damageFlash+.85);S.shake+=.22;A.hurt();
+  /* Damage veil must not stack: chain melee hits used to pin it at 1.4 and
+     wash the whole screen red, hiding the zed that is actually hitting you.
+     One hit sets a readable level, repeat hits only refresh it, and it clears
+     quickly once the hits stop. Directional indicator / kick / shake unchanged. */
+  S.damageFlash=.62;S.shake+=.22;A.hurt();
   /* 受击镜头冲击：短促的偏航/俯仰与回弹，让伤害有"被打歪"的体感 */
   S.viewKick=Math.min(1.5,S.viewKick+.65);
   S.kickYaw=U.rand(-.035,.035);S.kickPitch=U.rand(-.028,.028);
@@ -1698,9 +1702,9 @@ function hudFrame(dt){
   D.crosshair.style.transform='translate(-50%,-50%) scale('+(spread/32)+')';
   D.crosshair.style.opacity=(adsing()||S.ads)?'.35':'1';
   D.hitmarker.style.opacity=S.hitmarkerT>0?1:0;
-  const f=D.flashDmg;f.style.opacity=U.clamp(S.damageFlash*.75,0,1);
+  const f=D.flashDmg;f.style.opacity=U.clamp(S.damageFlash*.68,0,1);
   D.flashHeal.style.opacity=U.clamp(S.healFlash*.7,0,1);
-  P.params.damage=U.clamp(S.damageFlash*.55,0,1);
+  P.params.damage=U.clamp(S.damageFlash*.40,0,1);
   P.params.lowhp=player.hp<35?(1-player.hp/35)*(.55+Math.sin(S.realT*4)*.18):0;
   const da=S.dirT>0?U.clamp(S.dirT,0,1)*.85:0,dirs=D.dmgDirs.children;
   for(let i=0;i<dirs.length;i++)dirs[i].style.opacity=(dirs[i].className===S.dirSide?da:0);
@@ -1846,7 +1850,7 @@ function updatePlayer(dt,rt){
   if(S.medCd>0)S.medCd=Math.max(0,S.medCd-rt);
   if(S.reloading&&S.t>=S.reloadEnd)finishReload();
   if(S.hitmarkerT>0)S.hitmarkerT-=rt;
-  S.damageFlash=Math.max(0,S.damageFlash-rt*1.9);
+  S.damageFlash=Math.max(0,S.damageFlash-rt*2.5);
   S.healFlash=Math.max(0,S.healFlash-rt*2.2);
   if(S.flashT>0){S.flashT-=rt;}else{
     const v=curV();v.flashCore.material.opacity=0;v.flashStar.material.opacity=0;
