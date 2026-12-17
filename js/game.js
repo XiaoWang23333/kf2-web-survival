@@ -350,7 +350,12 @@ window.addEventListener('blur',clearInput);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearInput();});
 canvas.addEventListener('mousedown',e=>{
   if(S.mode!=='playing'||TOUCH_REAL)return;
-  if(document.pointerLockElement!==canvas)lock();
+  if(document.pointerLockElement!==canvas){
+    lock();
+    /* The click that only restores mouse look must not spend a round or
+       trigger ADS: a player who just resumed would otherwise "shoot to aim". */
+    if(S.hadLock)return;
+  }
   if(e.button===0){S.mouse.down=true;S.mouse.pressed=true;}
   if(e.button===2)S.mouse.right=true;
 });
@@ -363,6 +368,9 @@ canvas.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('keydown',e=>{
   const k=e.code;
   if(S.mode==='playing')S.keys[k]=true;   /* never retain keys outside play */
+  /* a quick ESC -> ESC resume can land inside the browser's post-unlock
+     cooldown; the next key press is another clean chance to regain mouse look */
+  if(S.mode==='playing'&&S.hadLock&&document.pointerLockElement!==canvas)lock();
   if(S.mode==='playing'&&['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Tab'].includes(k))e.preventDefault();
   if(S.mode==='trader'&&(k==='Enter'||k==='NumpadEnter')){closeTrader();return;}
   if(k==='Escape'){
@@ -395,12 +403,23 @@ function pauseGame(){
   S.mode='paused';show(D.pause,true);clearInput();
   if(document.pointerLockElement===canvas)document.exitPointerLock();
 }
+let wasLocked=false;
 document.addEventListener('pointerlockchange',()=>{
   const locked=document.pointerLockElement===canvas;
-  if(locked){S.hadLock=true;S.lockFailed=false;}
-  else if(S.mode==='playing'&&S.hadLock)pauseGame();
+  if(locked){S.hadLock=true;S.lockFailed=false;clearRelock();}
+  /* Chrome also emits an "unlocked" change while a re-lock attempt is refused.
+     Only a real locked -> unlocked transition means the player pressed ESC;
+     otherwise a failed retry would silently throw the game into pause. */
+  else if(wasLocked&&S.mode==='playing'&&S.hadLock)pauseGame();
+  wasLocked=locked;
 });
-document.addEventListener('pointerlockerror',()=>{S.lockFailed=true;});
+function onLockFail(){
+  S.lockFailed=true;
+  /* only players who already had mouse look need a recovery path; the pure
+     embedded-preview fallback (hadLock=false) keeps its own hints/controls */
+  if(!relockTimers.length&&S.hadLock&&S.mode==='playing')relock();
+}
+document.addEventListener('pointerlockerror',onLockFail);
 function resizeView(){
   camera.aspect=VW()/VH();camera.updateProjectionMatrix();
   renderer.setSize(VW(),VH());
@@ -412,8 +431,23 @@ function lock(){
   if(TOUCH_REAL)return;
   try{
     const p=canvas.requestPointerLock();
-    if(p&&typeof p.catch==='function')p.catch(()=>{S.lockFailed=true;});
-  }catch(e){S.lockFailed=true;}
+    if(p&&typeof p.catch==='function')p.catch(onLockFail);
+  }catch(e){onLockFail();}
+}
+/* Chrome refuses requestPointerLock for roughly a second after an unlock, so
+   the single attempt in resume() fails when ESC is tapped twice quickly. Retry
+   a few times instead of leaving the game in play with the fallback look
+   handler (where the cursor stops turning at the screen edge). */
+let relockTimers=[];
+function clearRelock(){relockTimers.forEach(clearTimeout);relockTimers=[];}
+function relock(){
+  clearRelock();
+  if(TOUCH_REAL||S.mode!=='playing'||document.pointerLockElement===canvas)return;
+  [220,560,1000,1500,2000].forEach(ms=>{
+    relockTimers.push(setTimeout(()=>{
+      if(S.mode==='playing'&&!TOUCH_REAL&&document.pointerLockElement!==canvas)lock();
+    },ms));
+  });
 }
 
 /* ======================= TOUCH BRIDGE (js/mobile.js) =======================
@@ -1743,9 +1777,13 @@ function hudFrame(dt){
   const da=S.dirT>0?U.clamp(S.dirT,0,1)*.85:0,dirs=D.dmgDirs.children;
   for(let i=0;i<dirs.length;i++)dirs[i].style.opacity=(dirs[i].className===S.dirSide?da:0);
   const locked=document.pointerLockElement===canvas;
+  const relocking=S.mode==='playing'&&!locked&&!TOUCH&&S.hadLock;
   canvas.style.cursor=(S.mode==='playing'&&!locked&&!TOUCH)?'crosshair':'';
-  show(D.btnPopout,S.mode==='playing'&&!locked&&!TOUCH);
-  if(S.mode==='playing'&&!locked&&!TOUCH){
+  show(D.btnPopout,S.mode==='playing'&&!locked&&!TOUCH&&!S.hadLock);
+  if(relocking){
+    D.interact.innerHTML='鼠标控制恢复中 · <b>点击画面立即恢复</b>（不消耗弹药）';
+    D.interact.style.opacity=.92;
+  }else if(S.mode==='playing'&&!locked&&!TOUCH){
     const edge=Math.abs(S.pointerX)>.82;
     D.interact.innerHTML=edge
       ? '鼠标已到边界 · <b>按住 ← → 继续转向</b> · 或点右上「新窗口打开」获得完整鼠标控制'
@@ -1787,7 +1825,7 @@ function startGame(){
   S.shoulder=false;S.shK=0;S.swayVX=0;S.swayVY=0;S.camSpeed=0;S.lowBreath=0;
   camera.rotation.z=0;camera.fov=76;camera.updateProjectionMatrix();
   P.params.ads=0;P.params.speed=0;P.params.lens=.55;
-  clearInput();S.hadLock=false;S.lockFailed=false;
+  clearInput();clearRelock();S.hadLock=false;S.lockFailed=false;
   S.hitStop=0;S.dirT=0;S.dirSide='';P.params.hit=0;
   D.ztOverlay.classList.remove('on');P.params.zed=0;
   A.init();A.resume();
@@ -1813,7 +1851,7 @@ function endGame(win){
 }
 function resume(){
   if(S.mode!=='paused')return;
-  S.mode='playing';show(D.pause,false);clearInput();lock();
+  S.mode='playing';show(D.pause,false);clearInput();lock();relock();
 }
 
 /* ============================== PLAYER UPDATE ============================== */

@@ -242,6 +242,10 @@ async function main(){
      over the crosshair: overlapping translucent body panels stack their alpha */
   const shallow=telemetry.filter(t=>t.faceNear>0&&t.fadeMin>.30).length;
   if(shallow>=2)findings.push('贴脸 Zed 淡出过浅 '+shallow+' 次采样');
+  /* after a pause/resume the mouse must still be locked, otherwise the cursor
+     stalls at the screen edge and real mouse look is gone */
+  const noLock=telemetry.filter(t=>t.mode==='playing'&&!t.locked&&t.lockFailed).length;
+  if(noLock>=2)findings.push('鼠标锁定丢失 '+noLock+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},
