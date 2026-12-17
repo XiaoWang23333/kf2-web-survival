@@ -188,6 +188,13 @@ async function main(){
             var dx=z.pos.x-c[0],dz=z.pos.z-c[2],dd=Math.hypot(dx,dz)||.001;
             if(dd<1.6&&(dx*fx+dz*fz)/dd>.55)n++;});
           return n;})(),
+        fadeMin:(function(){var d=KF.debug(),y=d.yaw,fx=-Math.sin(y),fz=-Math.cos(y),
+          c=KF.debugView().cam,m=1;
+          KF.debugZeds().forEach(function(z){if(z.dead)return;
+            var dx=z.pos.x-c[0],dz=z.pos.z-c[2],dd=Math.hypot(dx,dz)||.001;
+            if(dd<1.6&&(dx*fx+dz*fz)/dd>.55)
+              m=Math.min(m,z.fadeA===undefined?(z.vis.mats[0].opacity||1):z.fadeA);});
+          return +m.toFixed(3);})(),
         postDmg:KF.post.params.damage,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
@@ -231,6 +238,10 @@ async function main(){
      near-camera fade is active; repeated sightings mean the view is blocked */
   const blocked=telemetry.filter(t=>t.faceNear>0&&!t.faceFade).length;
   if(blocked>=3)findings.push('贴脸 Zed 糊屏未淡出 '+blocked+' 次采样');
+  /* a fade that is technically active but too shallow still lays a red plate
+     over the crosshair: overlapping translucent body panels stack their alpha */
+  const shallow=telemetry.filter(t=>t.faceNear>0&&t.fadeMin>.30).length;
+  if(shallow>=2)findings.push('贴脸 Zed 淡出过浅 '+shallow+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

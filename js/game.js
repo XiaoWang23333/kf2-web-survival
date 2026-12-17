@@ -550,7 +550,11 @@ function cameraFade(e){
   const d=Math.hypot(dx,dz)||.001;
   const dot=(dx*_fadeDir.x+dz*_fadeDir.z)/d;
   const align=U.clamp((dot-.15)/.40,0,1);
-  const near=U.clamp((d-1.20)/.85,.40,1);
+  /* At the 1.25m contact gap a zed's body + arms span nearly the whole FOV.
+     .40 still stacked several translucent panels into a red plate over the
+     crosshair, so the contact floor is a faint ghost instead; alpha recovers
+     to 1 by ~2.05m, where the zed is a target again rather than an obstacle. */
+  const near=U.clamp((d-1.20)/.85,.18,1);
   const a=U.clamp(1-(1-near)*align,0,1);
   if(a>=.999&&e.fadeA===undefined)return;
   e.fadeA=a>=.999?undefined:a;
