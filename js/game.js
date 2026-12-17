@@ -598,6 +598,7 @@ function cameraFade(e){
   if(e.dead){
     /* death fade owns alpha from deadT 1.7s; hand the stealth base back now */
     if(e.fadeA!==undefined){e.fadeA=undefined;e.vis.setAlpha(zedBaseAlpha(e));}
+    if(e.camHidden){e.camHidden=false;e.vis.root.visible=true;}
     return;
   }
   camera.getWorldDirection(_fadeDir);
@@ -606,11 +607,17 @@ function cameraFade(e){
   const dot=(dx*_fadeDir.x+dz*_fadeDir.z)/d;
   const align=U.clamp((dot-.15)/.40,0,1);
   /* At the 1.25m contact gap a zed's body + arms span nearly the whole FOV.
-     .40 still stacked several translucent panels into a red plate over the
-     crosshair, so the contact floor is a faint ghost instead; alpha recovers
-     to 1 by ~2.05m, where the zed is a target again rather than an obstacle. */
-  const near=U.clamp((d-1.20)/.85,.18,1);
-  const a=U.clamp(1-(1-near)*align,0,1);
+     Even a .18 floor stacked several translucent panels into a red plate; and
+     gating the fade on how well the zed aligns with the aim direction was not
+     enough either — a zed 75deg off-axis still sweeps a torso across the
+     centre of the screen at that range. Distance therefore owns the fade now,
+     with only a small alignment bias. Alpha is continuous from ~2.05m down
+     to the gap, so there is no pop; gap, hit boxes, damage and AI are
+     untouched (Raycaster uses the explicit S.hitMeshes list). */
+  const near=U.clamp((d-1.20)/.85,0,1);
+  const a=U.clamp(near*(1-(1-align)*.15),0,1);
+  const hidden=a<=.10;
+  if(hidden!==!!e.camHidden){e.camHidden=hidden;e.vis.root.visible=!hidden;}
   if(a>=.999&&e.fadeA===undefined)return;
   e.fadeA=a>=.999?undefined:a;
   e.vis.setAlpha(zedBaseAlpha(e)*a);

@@ -195,6 +195,12 @@ async function main(){
             if(dd<1.6&&(dx*fx+dz*fz)/dd>.55)
               m=Math.min(m,z.fadeA===undefined?(z.vis.mats[0].opacity||1):z.fadeA);});
           return +m.toFixed(3);})(),
+        faceHidden:(function(){var d=KF.debug(),y=d.yaw,fx=-Math.sin(y),fz=-Math.cos(y),
+          c=KF.debugView().cam,n=0;
+          KF.debugZeds().forEach(function(z){if(z.dead)return;
+            var dx=z.pos.x-c[0],dz=z.pos.z-c[2],dd=Math.hypot(dx,dz)||.001;
+            if(dd<1.6&&(dx*fx+dz*fz)/dd>.55&&!z.vis.root.visible)n++;});
+          return n;})(),
         postDmg:KF.post.params.damage,
         aimBlock:(KF.debugAimCorridor?KF.debugAimCorridor():[]).length,
         occBlock:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
@@ -242,9 +248,12 @@ async function main(){
   const blocked=telemetry.filter(t=>t.faceNear>0&&!t.faceFade).length;
   if(blocked>=3)findings.push('贴脸 Zed 糊屏未淡出 '+blocked+' 次采样');
   /* a fade that is technically active but too shallow still lays a red plate
-     over the crosshair: overlapping translucent body panels stack their alpha */
-  const shallow=telemetry.filter(t=>t.faceNear>0&&t.fadeMin>.30).length;
+     over the crosshair: overlapping translucent body panels stack their alpha.
+     At the contact gap the closest zed must reach ~0 and skip its draw. */
+  const shallow=telemetry.filter(t=>t.faceNear>0&&t.fadeMin>.08).length;
   if(shallow>=2)findings.push('贴脸 Zed 淡出过浅 '+shallow+' 次采样');
+  const ghosted=telemetry.filter(t=>t.faceNear>0&&t.fadeMin<=.10&&!t.faceHidden).length;
+  if(ghosted>=2)findings.push('贴脸 Zed 全透明仍参与渲染 '+ghosted+' 次采样');
   /* after a pause/resume the mouse must still be locked, otherwise the cursor
      stalls at the screen edge and real mouse look is gone */
   const noLock=telemetry.filter(t=>t.mode==='playing'&&!t.locked&&t.lockFailed).length;
