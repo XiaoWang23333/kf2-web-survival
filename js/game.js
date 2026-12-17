@@ -528,6 +528,34 @@ function separateFromPlayer(e){
   }
   e.root.position.copy(e.pos);
 }
+/* A zed pinned at the 1.25m contact gap is an opaque wall across the crosshair:
+   it hides the Zeds behind it and the point of aim itself. Fade only zeds that
+   are BOTH close and in front of the camera, reusing the per-instance setAlpha()
+   that stealth/death fades already use. Gap, hit boxes, damage and AI are
+   untouched, so close-range combat plays exactly the same. */
+const _fadeDir=new T.Vector3();
+function zedBaseAlpha(e){
+  if(!e.def.stealth)return 1;
+  return U.clamp((e.bossCloaked?.10:(e.stealthAlpha===undefined?.42:e.stealthAlpha))
+    +Math.sin(S.gameT*2.2+e.seed)*.06,0,1);
+}
+function cameraFade(e){
+  if(e.dead){
+    /* death fade owns alpha from deadT 1.7s; hand the stealth base back now */
+    if(e.fadeA!==undefined){e.fadeA=undefined;e.vis.setAlpha(zedBaseAlpha(e));}
+    return;
+  }
+  camera.getWorldDirection(_fadeDir);
+  const dx=e.pos.x-camera.position.x,dz=e.pos.z-camera.position.z;
+  const d=Math.hypot(dx,dz)||.001;
+  const dot=(dx*_fadeDir.x+dz*_fadeDir.z)/d;
+  const align=U.clamp((dot-.15)/.40,0,1);
+  const near=U.clamp((d-1.20)/.85,.40,1);
+  const a=U.clamp(1-(1-near)*align,0,1);
+  if(a>=.999&&e.fadeA===undefined)return;
+  e.fadeA=a>=.999?undefined:a;
+  e.vis.setAlpha(zedBaseAlpha(e)*a);
+}
 const _pbDir=new T.Vector3(),_pbTo=new T.Vector3(),_pbP=new T.Vector3();
 function pointBlankZed(){
   camera.getWorldDirection(_pbDir);
@@ -923,6 +951,7 @@ function updateZeds(dt,rt){
     const e=S.zeds[i];
     if(e.dead){
       KF.animateZed(e,dt,S.gameT);
+      cameraFade(e);
       if(e.deadT>3.2){scene.remove(e.root);S.zeds.splice(i,1);rebuildHits();}
       continue;
     }
@@ -1009,6 +1038,7 @@ function updateZeds(dt,rt){
        camera within a single frame */
     separateFromPlayer(e);
     KF.animateZed(e,dt,S.gameT);
+    cameraFade(e);
   }
   /* boss bar */
   const boss=S.zeds.find(z=>z.def.boss&&!z.dead);

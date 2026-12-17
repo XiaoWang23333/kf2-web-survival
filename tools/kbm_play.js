@@ -20,6 +20,7 @@ const OUT=process.argv[4]||process.env.SHOT_DIR||
   path.join(process.env.TEMP||'/tmp','kf2_kbm_'+Date.now());
 const REPORT=process.env.REPORT||path.join(OUT,'report.json');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 fs.mkdirSync(OUT,{recursive:true});
 
 /* physical-layout virtual key codes for the keys the game listens to */
@@ -79,6 +80,10 @@ async function main(){
   };
 
   await send('Runtime.enable');await send('Page.enable');
+  /* the local http.server sends no Cache-Control: Chrome may serve a cached
+     js/game.js on a fresh navigation, so a round would silently playtest the
+     PREVIOUS build. Always load the current product code. */
+  await send('Network.enable');await send('Network.setCacheDisabled',{cacheDisabled:true});
   await send('Emulation.setDeviceMetricsOverride',{
     width:1600,height:900,deviceScaleFactor:1,mobile:false});
   await send('Page.bringToFront');
@@ -101,10 +106,16 @@ async function main(){
   await sleep(1200);
   const started=await ev(`KF.debug().mode`);
   if(started!=='playing')throw new Error('GAME_DID_NOT_START:'+started);
-  /* glide the cursor from the menu button to centre in small steps: one big
-     jump would be read as a huge look delta and slam the camera into the sky */
+  /* Centre the cursor WITHOUT generating a look delta. With pointer lock the
+     browser reports movementX/Y as the delta between dispatched positions, so
+     any glide from the menu button (~290,797) to centre (~800,450) is a real
+     510x347 mouse stroke and slams the camera ~42deg into the sky. Pausing
+     ignores mousemove; resuming re-acquires pointer lock at the centre. */
+  await key('Escape','keyDown');await key('Escape','keyUp');
   for(let s=1;s<=10;s++)
     await mouse('mouseMoved',btn.x+(800-btn.x)*s/10,btn.y+(450-btn.y)*s/10);
+  await key('Escape','keyDown');await key('Escape','keyUp');
+  await sleep(300);
 
   const telemetry=[],findings=[],fps=[];
   let mx=800,my=450,frame=0;
@@ -116,21 +127,25 @@ async function main(){
     if(sec%12===6)await key('ShiftLeft','keyDown');
     /* ---- look around with short, symmetric mouse strokes ----
        Large jumps made the fallback look handler slam the camera into the sky;
-       a real hand moves in small back-and-forth sweeps near the centre. */
+       a real hand moves in small back-and-forth sweeps near the centre. Return
+       to the anchor at the end of the beat so the net look delta is zero. */
+    const ax=mx,ay=my;
     for(let s=0;s<6;s++){
       const nx=800+Math.sin(sec*.37+s*.85)*55;
       const ny=450+Math.cos(sec*.29+s*.95)*22;
       await mouse('mouseMoved',nx,ny);
       mx=nx;my=ny;
     }
-    /* keep the review frames roughly level if earlier strokes accumulated */
-    const aim=await j(`JSON.stringify({p:KF.debug().pitch,hp:KF.debug().hp,mode:KF.debug().mode})`);
-    if(Math.abs(aim.p)>.35){
-      const dir=aim.p>0?1:-1;
-      let y=450;
-      for(let s=0;s<8;s++){y+=dir*70;await mouse('mouseMoved',mx,y);}
-      mx=800;my=450;
-      await mouse('mouseMoved',mx,my);
+    await mouse('mouseMoved',ax,ay);mx=ax;my=ay;
+    /* calibrated recentre for any residual drift (e.g. after trader transition):
+       unlike the old 8-step sweep, do NOT jump back to centre - that jump would
+       cancel the correction because movementY is a relative delta. */
+    const aim=await j(`JSON.stringify({p:KF.debug().pitch,yaw:KF.debug().yaw,
+      hp:KF.debug().hp,mode:KF.debug().mode})`);
+    if(Math.abs(aim.p)>.3||Math.abs(aim.yaw)>1.2){
+      const dx=clamp(aim.yaw/.0021,-600,600),dy=clamp(aim.p/.0021,-600,600);
+      for(let s=1;s<=6;s++)await mouse('mouseMoved',mx+dx*s/6,my+dy*s/6);
+      mx+=dx;my+=dy;
     }
     /* a real player heals when hurt and restarts after dying */
     if(aim.hp<55)await key('KeyQ','keyDown'),await key('KeyQ','keyUp');
@@ -164,8 +179,15 @@ async function main(){
       return {mode:d.mode,wave:d.wave,zeds:d.zeds,queue:d.queue,hp:d.hp,armor:d.armor,
         dosh:d.dosh,wpn:d.wpn,ammo:d.ammo,ads:d.ads,firing:d.firing,keys:Object.keys(d.keys||{}),
         locked:d.locked,lockFailed:d.lockFailed,pointerX:d.pointerX,
-        fov:v.fov,shoulder:v.shoulder,
-        dest:KF.dest.debug(),zt:KF.debugZt(),
+        fov:v.fov,shoulder:v.shoulder,pitch:d.pitch,yaw:d.yaw,
+        dest:KF.dest.debug(),zt:KF.debugZt(),contact:KF.debugContact(),
+        faceFade:KF.debugZeds().filter(z=>!z.dead&&z.fadeA!==undefined).length,
+        faceNear:(function(){var d=KF.debug(),y=d.yaw,fx=-Math.sin(y),fz=-Math.cos(y),
+          c=KF.debugView().cam,n=0;
+          KF.debugZeds().forEach(function(z){if(z.dead)return;
+            var dx=z.pos.x-c[0],dz=z.pos.z-c[2],dd=Math.hypot(dx,dz)||.001;
+            if(dd<1.6&&(dx*fx+dz*fz)/dd>.55)n++;});
+          return n;})(),
         postDmg:KF.post.params.damage,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
@@ -205,6 +227,10 @@ async function main(){
      review beats the player spent behind a near-opaque red screen */
   const drowned=telemetry.filter(t=>t.postDmg>.45||t.flashOp>.7).length;
   if(drowned>=1)findings.push('受伤红晕糊屏 '+drowned+' 次采样');
+  /* a zed at the contact gap is an opaque wall over the crosshair unless the
+     near-camera fade is active; repeated sightings mean the view is blocked */
+  const blocked=telemetry.filter(t=>t.faceNear>0&&!t.faceFade).length;
+  if(blocked>=3)findings.push('贴脸 Zed 糊屏未淡出 '+blocked+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},
