@@ -86,6 +86,7 @@ const camera=new T.PerspectiveCamera(76,VW()/VH(),.04,320);
 camera.rotation.order='YXZ'; scene.add(camera);
 W.build(scene);
 KF.fx.init(scene);
+KF.dest.init(scene);
 P.init(renderer,scene,camera);
 
 /* weapon view models */
@@ -161,7 +162,21 @@ window.KF.debugPlayerPos=(x,z)=>{player.pos.x=x;player.pos.z=z;return [x,z];};
 window.KF.debugFreezeWaves=()=>{S.waveActive=false;S.queue=[];S.traderOpenAt=0;return true;};
 window.KF.debugClearZeds=()=>{
   S.zeds.slice().forEach(e=>scene.remove(e.root));
+  KF.dest.reset();
   S.zeds=[];rebuildHits();return 0;
+};
+window.KF.debugDest=()=>KF.dest.debug();
+window.KF.debugDestStep=(n,dt)=>KF.dest.step(n,dt);
+window.KF.debugDestHit=(i,key,dmg,point)=>{
+  const z=S.zeds[i];if(!z||!z.vis.dest)return null;
+  /* torso has no durability part but must still be reachable for chip tests */
+  const mesh=z.vis.hits.find(m=>m.userData.limb===key)||
+    (key==='head'?z.vis.hits.find(m=>m.userData.part==='head'):null)||z.vis.hits[0];
+  return KF.dest.hit(z,mesh,point||z.pos.clone().setY(1.15),dmg===undefined?30:dmg,key==='head');
+};
+window.KF.debugDestParts=(i)=>{
+  const z=S.zeds[i];if(!z||!z.vis.dest)return [];
+  return z.vis.dest.parts.map(p=>({key:p.key,hp:+p.hp.toFixed(1),max:+p.max.toFixed(1),gone:p.gone}));
 };
 window.KF.debugResquad=()=>{spawnSquad();return S.allies.length;};
 window.KF.debugAllyRefs=()=>S.allies;
@@ -447,6 +462,12 @@ function curW(){return S.wpn[S.cur];}
 function curV(){return S.view[S.cur];}
 /* armoured zeds soak body shots; the head stays the weak spot */
 function zedMul(z,head){return head?1:(1-(z.def.armor||0));}
+/* pick a representative hit surface for damage sources without a ray hit */
+function destMesh(z,wantHead){
+  const hs=z.vis.hits;
+  return hs.find(m=>!m.userData.detached&&
+    (wantHead?m.userData.part==='head':m.userData.limb&&m.userData.limb!=='torso'))||hs[0];
+}
 function forwardVec(out){return out.set(-Math.sin(player.yaw),0,-Math.cos(player.yaw));}
 function rightVec(out){return out.set(Math.cos(player.yaw),0,-Math.sin(player.yaw));}
 const _f=new T.Vector3(),_r=new T.Vector3(),_tmp=new T.Vector3(),_v2=new T.Vector2();
@@ -469,7 +490,9 @@ function hitmarker(head){
 }
 function rebuildHits(){
   S.hitMeshes.length=0;
-  for(const z of S.zeds)if(!z.dead)for(const m of z.vis.hits)S.hitMeshes.push(m);
+  /* detached limbs are still in vis.hits but must not be shootable any more */
+  for(const z of S.zeds)if(!z.dead)for(const m of z.vis.hits)
+    if(!m.userData.detached)S.hitMeshes.push(m);
 }
 
 /* A zed that reaches the camera has its hit boxes wrapped around the ray
@@ -614,7 +637,7 @@ function fire(){
   const spread=w.spread*(isAds?.42:1)*(1+Math.min(S.recoil*2.2,.9));
   const dmgScale=S.dmgMul*(S.ztActive>0?1.35:1);
   const tracerLen=Math.min(w.range,34);
-  let anyHead=false,anyHit=false;
+  let anyHead=false,anyHit=false,anySever=false;
   for(let i=0;i<w.pellets;i++){
     const ox=(Math.random()-.5)*spread*2,oy=(Math.random()-.5)*spread*2;
     ray.setFromCamera(_v2.set(ox,oy),camera);
@@ -654,6 +677,11 @@ function fire(){
     else {z.vis.setFlash(.55);A.hit();}
     anyHit=true;
     z.hp-=dmg;
+    /* voxel destruction: chip the exact struck region, then sever the limb
+       when that region's own durability is gone */
+    const broke=KF.dest.hit(z,target,point,dmg,head);
+    if(broke&&broke.detached){anySever=true;addZt(4);
+      feed('<span style="color:#ff8a4a">肢体断裂 / LIMB SEVERED</span>');}
     z.flash=.16;z.stagger=Math.max(z.stagger,head?.16:.07);
     const armored=!head&&!!z.def.armor;
     KF.fx.burst(point,head?16:(armored?10:8),head?0xb0140c:(armored?0xa8c8dc:0x7d0b08),
@@ -661,7 +689,7 @@ function fire(){
     if(head)W.addBloodDecal(point.x+U.rand(-.5,.5),point.z+U.rand(-.5,.5),U.rand(.8,1.5));
     if(z.hp<=0)killZed(z,head,point);
   }
-  if(anyHit){hitmarker(anyHead);rebuildHits();}
+  if(anyHit){hitmarker(anyHead||anySever);rebuildHits();}
   if(anyHead)feed('<b>爆头 / HEADSHOT</b>','hs');
 }
 function meleeSwing(){
@@ -672,7 +700,9 @@ function meleeSwing(){
     /* horizontal distance only — player.pos.y is eye height, zed pos.y is floor */
     if(z.dead||Math.hypot(z.pos.x-origin.x,z.pos.z-origin.z)>reach)continue;
     const head=z.hp<z.maxHp*.4;
-    z.hp-=w.dmg*scale*(head?w.headMul:1)*zedMul(z,head)*markMul(z);
+    const md=w.dmg*scale*(head?w.headMul:1)*zedMul(z,head)*markMul(z);
+    z.hp-=md;
+    KF.dest.hit(z,destMesh(z,head),z.pos.clone().setY(1.15),md,head);
     z.flash=.2;z.stagger=.25;z.vis.setFlash(.8);
     KF.fx.burst(z.pos.clone().setY(1.2),14,0xa01008,2.8,.11,.8);
     touched=true;if(head)anyHead=true;
@@ -698,7 +728,9 @@ function blastZeds(pos,radius,dmg){
     const d=Math.hypot(z.pos.x-pos.x,z.pos.z-pos.z);
     if(d>radius)continue;
     const falloff=1-U.clamp(d/radius,0,1)*.62;
-    z.hp-=dmg*falloff*S.dmgMul*zedMul(z,false)*markMul(z);
+    const bd=dmg*falloff*S.dmgMul*zedMul(z,false)*markMul(z);
+    z.hp-=bd;
+    KF.dest.hit(z,destMesh(z,false),z.pos.clone().setY(1.1),bd,false);
     z.flash=.3;z.stagger=.32;z.vis.setFlash(.9);
     KF.fx.burst(z.pos.clone().setY(1.0),12,0xff8a20,3.2,.10,.75);
     touched=true;
@@ -719,7 +751,9 @@ function flameCone(w){
     if(d>w.range||d<.01)continue;
     to.divideScalar(d);
     if(to.dot(dir)<cosLim)continue;
-    z.hp-=w.dmg*scale*zedMul(z,false)*markMul(z);
+    const fd=w.dmg*scale*zedMul(z,false)*markMul(z);
+    z.hp-=fd;
+    KF.dest.hit(z,destMesh(z,false),z.pos.clone().setY(1.1),fd*.5,false);
     z.burn=Math.max(z.burn||0,w.burn||2.2);
     z.flash=.15;z.stagger=Math.max(z.stagger,.05);z.vis.setFlash(.45);
     KF.fx.burst(z.pos.clone().setY(1.0),3,0xff8a20,2.2,.09,.55);
@@ -775,6 +809,7 @@ function spawnZed(typeKey){
     voiceCd:U.rand(1,7),strafe:Math.random()<.5?1:-1,dodgeT:0
   };
   for(const m of vis.hits)m.userData.zed=e;
+  KF.dest.register(vis,e);
   S.zeds.push(e);
   rebuildHits();
   if(def.boss){show(D.bossBox,true);D.bossName.textContent=def.name;}
@@ -1183,7 +1218,10 @@ function allyFire(a,z,forceHit){
     const head=Math.random()<.08;
     const dmg=a.def.dmg*S.dmgMul*(S.ztActive>0?1.35:1)*(head?1.5:1)*
       zedMul(z,head)*(z.def.boss?.82:1)*markMul(z);
-    z.hp-=dmg;z.flash=.14;z.stagger=Math.max(z.stagger,.06);
+    z.hp-=dmg;
+    const broke=KF.dest.hit(z,destMesh(z,head),to,dmg,head);
+    if(broke&&(broke.detached||broke.shed))rebuildHits();
+    z.flash=.14;z.stagger=Math.max(z.stagger,.06);
     z.vis.setFlash(head?1:.45);
     KF.fx.burst(to,head?14:7,head?0xb0140c:0x7d0b08,2.2,.085,.6);
     if(z.hp<=0)killZed(z,head,to,a);
@@ -1683,6 +1721,7 @@ function hudFrame(dt){
 function startGame(){
   /* reset */
   endZtAbilities();
+  KF.dest.reset();
   S.traderOpenAt=0;
   if(D.waveClear)D.waveClear.classList.remove('on');
   if(D.ztAbilities)D.ztAbilities.classList.remove('on');
@@ -1904,6 +1943,7 @@ function loop(now){
       if(S.traderTimer<=0)closeTrader();
     }
     KF.fx.update(dt);
+    KF.dest.update(dt);
     hudFrame(rt);
   }
   if(S.mode==='loading'||S.mode==='menu'||S.mode==='end'){

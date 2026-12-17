@@ -129,6 +129,66 @@ function humanoid(cfg){
   return vis;
 }
 
+/* ============================== CRAWLER BODY ============================== */
+/* The old crawler was a standing humanoid tilted 66deg forward: the automatic
+   grounding pass then lifted the whole torso off the floor, leaving four limbs
+   pawing at air 30cm above the ground. Build a real four-legged low silhouette
+   instead — horizontal spine, raised head at the front, four jointed legs whose
+   paw boxes actually touch y=0 — while keeping every vis/pivots field the hit
+   ray, grounding pass, animation and death pose expect. */
+function crawlerBody(cfg){
+  const root=new T.Group(),body=new T.Group();root.add(body);
+  const skin=flesh(cfg.skin||0x9c4b42),clothM=cloth(cfg.shirt||0x242b26);
+  const dark=cloth(0x171a1c),metal=steel(0x545a5e);
+  const mats=[skin,clothM,dark,metal],hits=[],pivots={arms:[],forearms:[],legs:[],shins:[]},eyes=[];
+  const add=(geo,m,x,y,z,part,cast)=>piece(body,geo,m,x,y,z,part,cast);
+  /* horizontal spine: long in +Z (the model's forward axis) */
+  const torso=add(bg(.60,.40,1.08),skin,0,.62,0,'body',true);hits.push(torso);
+  const hip=add(sph(.5,10),clothM,0,.62,-.48,'body',true);
+  hip.scale.set(.34,.28,.34);hits.push(hip);
+  const chest=add(bg(.66,.30,.42),skin,0,.60,.42,'body',true);hits.push(chest);
+  /* exposed spine / torn cloth plates */
+  for(let i=0;i<4;i++){
+    const p=add(bg(.30,.09,.17),dark,0,.85,-.36+i*.24,null,false);
+    p.rotation.z=U.rand(-.14,.14);
+    const s=add(bg(.07,.30,.24),clothM,(i%2?1:-1)*.32,.58,-.30+i*.24,'body',false);
+    s.rotation.z=U.rand(-.2,.2);hits.push(s);
+  }
+  /* raised head on a neck pivot at the front */
+  const hp=new T.Group();hp.position.set(0,.70,.70);hp.rotation.x=-.16;body.add(hp);pivots.head=hp;
+  const nk=add(bg(.22,.20,.28),skin,0,.66,.58,'body',false);hits.push(nk);
+  const head=new T.Mesh(bg(.36,.32,.38),skin);head.position.set(0,.05,.16);
+  head.userData.part='head';head.castShadow=true;hp.add(head);hits.push(head);
+  const jaw=piece(hp,bg(.30,.11,.30),skin,0,-.13,.24,'head',false);hits.push(jaw);
+  piece(hp,bg(.38,.07,.22),dark,0,.20,.12,null,false);
+  const eMat=eyeMat();mats.push(eMat);eyes.push(eMat);
+  for(const s of [-1,1])piece(hp,bg(.06,.05,.03),eMat,s*.095,.09,.36,null,false).material=eMat;
+  piece(hp,bg(.22,.05,.03),dark,0,-.10,.36,null,false);
+  /* two front / two rear jointed legs, splayed slightly outward */
+  const limb=(front,s)=>{
+    const g=new T.Group();g.position.set(s*.31,.64,front?.36:-.44);body.add(g);
+    (front?pivots.arms:pivots.legs).push(g);
+    g.rotation.x=front?.30:-.34;
+    const up=new T.Mesh(bg(.17,.38,.17),skin);up.position.set(0,-.19,0);
+    up.userData.part='body';up.castShadow=true;g.add(up);hits.push(up);
+    const f=new T.Group();f.position.set(0,-.38,0);f.rotation.x=front?-.34:.36;g.add(f);
+    (front?pivots.forearms:pivots.shins).push(f);
+    const lo=new T.Mesh(bg(.15,.36,.15),skin);lo.position.set(0,-.18,0);
+    lo.userData.part='body';lo.castShadow=true;f.add(lo);hits.push(lo);
+    const paw=piece(f,bg(.21,.12,.28),dark,0,-.40,.07,'body',false);hits.push(paw);
+    /* claw nubs */
+    for(let i=-1;i<=1;i++)piece(f,bg(.05,.06,.09),metal,i*.065,-.44,.22,null,false);
+  };
+  limb(true,-1);limb(true,1);limb(false,-1);limb(false,1);
+  const shadow=new T.Mesh(new T.PlaneGeometry(1.55,1.55),
+    new T.MeshBasicMaterial({map:KF.assets.blood,color:0x000000,transparent:true,opacity:.42,
+      depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}));
+  shadow.rotation.x=-Math.PI/2;shadow.position.y=.02;root.add(shadow);
+  const vis={root,body,skin,clothM,mats,hits,head:head,pivots,shadow,eyes,
+    bodyBaseY:0,deathLift:.26,height:.95,headY:.90,radius:.50,crawler:true};
+  return vis;
+}
+
 /* ============================== AUTOMATIC GROUNDING ============================== */
 /* Every zed has different leg lengths, hunch and props (chainsaws, backpacks,
    capes). Hand-tuned lift constants inevitably sink or float some of them, so
@@ -210,13 +270,7 @@ KF.buildZed=function(key){
   const d=KF.ZTYPES[key];
   let vis;
   if(d.crawl){
-    vis=humanoid({skin:d.skin,shirt:d.shirt,torso:[.52,.72,.34],head:[.30,.30,.32],arm:.42,leg:.40,hunch:.95,scale:d.scale,hair:false});
-    /* tilt the torso into a four-legged crawl, but keep every limb above y=0. */
-    vis.body.rotation.x=1.15;
-    vis.body.position.set(0,.20,-1.18); vis.bodyBaseY=.20;
-    vis.height=.95;vis.headY=.95;vis.radius=.50;
-    vis.pivots.legs.forEach(l=>l.rotation.x=-.55); vis.pivots.arms.forEach(a=>a.rotation.x=-.45);
-    vis.crawler=true;
+    vis=crawlerBody({skin:d.skin,shirt:d.shirt});
   }else if(key==='bloat'||d.cyst){
     const big=key==='bloat';
     vis=humanoid({skin:d.skin,shirt:d.shirt,
@@ -329,7 +383,11 @@ KF.buildZed=function(key){
     const n=d.gas?3:5;
     for(let i=0;i<n;i++){
       const b=new T.Mesh(sph(d.gas?.18:.13,8),glowMat(d.gas?0x9fc23a:0xb6cf5a,.55));
-      b.position.set(U.rand(-.42,.42),U.rand(1.15,1.75),U.rand(.30,.58));
+      /* crawlers wear the sacs low on the spine, not floating at chest height
+         above a 0.9m-tall body */
+      b.position.set(vis.crawler?U.rand(-.20,.20):U.rand(-.42,.42),
+        vis.crawler?U.rand(.80,1.00):U.rand(1.15,1.75),
+        vis.crawler?U.rand(-.35,.35):U.rand(.30,.58));
       b.userData.part='body';vis.body.add(b);vis.hits.push(b);vis.mats.push(b.material);
     }
   }
@@ -438,28 +496,45 @@ KF.animateZed=function(e,dt,t){
   const sp=e.speed*e.slowFactor, moving=e.moving?1:0;
   const phase=t*(4.0+sp*1.6)+e.seed;
   const amp=.34*moving*U.clamp(sp/2.2,.3,1.35);
-  if(p.legs){
+  if(v.crawler){
+    /* four-legged diagonal gait: front-left pairs with rear-right, and the
+       spine rises/falls with the stride instead of a standing leg swing */
+    const c=Math.sin(phase);
     for(let i=0;i<2;i++){
       const s=i?1:-1;
-      p.legs[i].rotation.x=Math.sin(phase)*amp*.85*s;
-      if(p.shins[i])p.shins[i].rotation.x=Math.max(0,-Math.sin(phase)*amp*.55*s);
+      p.arms[i].rotation.x=.30+c*.26*s*moving;
+      p.forearms[i].rotation.x=-.34-c*.16*s*moving;
+      p.legs[i].rotation.x=-.34-c*.22*s*moving;
+      p.shins[i].rotation.x=.36+c*.14*s*moving;
     }
-  }
-  if(p.arms){
-    for(let i=0;i<2;i++){
-      const s=i?1:-1;
-      let a=-Math.sin(phase)*amp*.75*s;
-      if(e.attackT>0){
-        const k=Math.sin(U.clamp(e.attackT,0,1)*Math.PI);
-        a=-1.1*k-0.35;
+    v.body.position.y=(v.bodyBaseY||0)+Math.abs(c)*.035*moving;
+    v.body.rotation.z=Math.sin(phase*.5)*.030*moving;
+    if(p.head)p.head.rotation.y=Math.sin(t*1.1+e.seed)*.16;
+    if(e.attackT>0)p.arms.forEach(a=>a.rotation.x-=.35*Math.sin(e.attackT*Math.PI));
+  }else{
+    if(p.legs){
+      for(let i=0;i<2;i++){
+        const s=i?1:-1;
+        p.legs[i].rotation.x=Math.sin(phase)*amp*.85*s;
+        if(p.shins[i])p.shins[i].rotation.x=Math.max(0,-Math.sin(phase)*amp*.55*s);
       }
-      p.arms[i].rotation.x=a;
-      if(p.forearms[i])p.forearms[i].rotation.x=-.35-Math.sin(phase+.7)*.12;
     }
+    if(p.arms){
+      for(let i=0;i<2;i++){
+        const s=i?1:-1;
+        let a=-Math.sin(phase)*amp*.75*s;
+        if(e.attackT>0){
+          const k=Math.sin(U.clamp(e.attackT,0,1)*Math.PI);
+          a=-1.1*k-0.35;
+        }
+        p.arms[i].rotation.x=a;
+        if(p.forearms[i])p.forearms[i].rotation.x=-.35-Math.sin(phase+.7)*.12;
+      }
+    }
+    v.body.position.y=(v.bodyBaseY||0)+Math.abs(Math.sin(phase))*.055*moving;
+    v.body.rotation.z=Math.sin(phase*.5)*.045*moving;
+    if(p.head)p.head.rotation.y=Math.sin(t*1.4+e.seed)*.12;
   }
-  v.body.position.y=(v.bodyBaseY||0)+Math.abs(Math.sin(phase))*.055*moving;
-  v.body.rotation.z=Math.sin(phase*.5)*.045*moving;
-  if(p.head)p.head.rotation.y=Math.sin(t*1.4+e.seed)*.12;
   /* rage glow */
   if(e.rage){
     const k=.5+Math.sin(t*13)*.5;
