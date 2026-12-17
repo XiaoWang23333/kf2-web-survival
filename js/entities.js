@@ -18,11 +18,25 @@ function piece(parent,geo,m,x,y,z,part,cast){
 }
 
 /* ---------- shared material factory ---------- */
+/* CC0 Poly Haven surface maps give the rig real skin / fabric grain and normal
+   detail. lin(color) still carries the per-class tint, so all 16 zeds and the
+   3 squadmates stay readable at a glance. */
 function flesh(color){
-  return mat({map:KF.assets.flesh,color:lin(color),roughness:.94,metalness:0,
+  return mat({map:KF.assets.charFlesh||KF.assets.flesh,
+    normalMap:KF.assets.charFleshN||null,normalScale:new T.Vector2(.42,.42),
+    color:lin(color),roughness:.94,metalness:0,
     emissive:0x000000,emissiveIntensity:1});
 }
-function cloth(color){ return mat({color:lin(color),roughness:1,metalness:0}); }
+function cloth(color){
+  return mat({map:KF.assets.charCloth||null,
+    normalMap:KF.assets.charClothN||null,normalScale:new T.Vector2(.32,.32),
+    color:lin(color),roughness:1,metalness:0});
+}
+function denim(color){
+  return mat({map:KF.assets.charDenim||null,
+    normalMap:KF.assets.charDenimN||null,normalScale:new T.Vector2(.38,.38),
+    color:lin(color),roughness:1,metalness:0});
+}
 function steel(color){ return mat({color:lin(color||0x4c5257),roughness:.48,metalness:.82}); }
 const eyeMat=()=>new T.MeshBasicMaterial({color:0xffd24a,fog:false});
 const glowMat=(c,o)=>new T.MeshBasicMaterial({color:c,transparent:true,opacity:o===undefined?.55:o,fog:false});
@@ -32,7 +46,7 @@ const glowMat=(c,o)=>new T.MeshBasicMaterial({color:c,transparent:true,opacity:o
 function humanoid(cfg){
   const root=new T.Group();
   const skin=flesh(cfg.skin||0x9c4b42), clothM=cloth(cfg.shirt||0x2e3330);
-  const dark=cloth(0x1b1e20), metal=steel(0x545a5e);
+  const dark=denim(0x1b1e20), metal=steel(0x545a5e);
   const mats=[skin,clothM,dark,metal];
   const hits=[],pivots={},eyes=[];
   const tw=cfg.torso?cfg.torso[0]:.62, th=cfg.torso?cfg.torso[1]:.80, td=cfg.torso?cfg.torso[2]:.36;
@@ -124,8 +138,17 @@ function humanoid(cfg){
   /* collect all hit meshes (deduplicated) */
   const seen=new Set();
   root.traverse(o=>{ if(o.isMesh&&o.userData.part&&!seen.has(o)){seen.add(o);hits.push(o);} });
+  /* snapshot of the low-poly core so a CC0 realistic body can replace only the
+     visual shell while every hitscan mesh stays alive (r128 raycasts invisible
+     meshes, so hiding them does not change aiming or headshot logic) */
   const vis={root,body,skin,clothM,mats,hits,head:head,pivots,shadow,eyes,bodyBaseY:0,deathLift:.26,
     height:1.85,headY:1.62,radius:.42*bulk};
+  /* snapshot of the low-poly shell (ALL meshes, including eyes / hair / brow
+     that are not hit boxes) so a CC0 realistic body can replace only the visual
+     shell while every hitscan mesh stays alive (r128 raycasts invisible meshes,
+     so hiding them does not change aiming or headshot logic) */
+  const coreMeshes=[];body.traverse(o=>{if(o.isMesh)coreMeshes.push(o);});
+  vis.coreMeshes=coreMeshes;vis.coreHits=hits.slice();
   return vis;
 }
 
@@ -389,6 +412,20 @@ KF.buildZed=function(key){
   }
   if(d.stealth){ vis.mats.forEach(m=>{m.transparent=true;}); }
 
+  /* CC0 realistic character replacement: swap the visual shell for a 1k-PBR
+     glTF body, keep every hit mesh (invisible but still raycastable), all the
+     per-class props and the full hinge animation of vis.body. */
+  if(KF.chars&&KF.chars.has(key)){
+    const sk=KF.chars.make(key,d,vis);
+    if(sk){
+      vis.body.add(sk.group);
+      vis.coreMeshes.forEach(o=>{o.visible=false;});
+      vis.mats.push(sk.material);
+      vis.charSkin=sk;
+      if(d.stealth)sk.material.transparent=true;
+    }
+  }
+
   groundZed(vis,key);
   vis.root.scale.setScalar(d.scale);
   vis.shadow.scale.setScalar(1/d.scale);
@@ -408,6 +445,7 @@ KF.buildZed=function(key){
   };
   vis.setFlash=(v)=>{
     vis.skin.emissive.setRGB(.085+v*.55,.014+v*.06,.012+v*.03);
+    if(vis.charSkin)vis.charSkin.material.emissive.setRGB(v*.22,v*.035,v*.025);
     vis.eyes.forEach(e=>e.color.setRGB(eyeBase[0],Math.max(0,eyeBase[1]-v*.55),Math.max(0,eyeBase[2]-v*.2)));
   };
   return vis;
@@ -438,6 +476,15 @@ KF.animateZed=function(e,dt,t){
   const sp=e.speed*e.slowFactor, moving=e.moving?1:0;
   const phase=t*(4.0+sp*1.6)+e.seed;
   const amp=.34*moving*U.clamp(sp/2.2,.3,1.35);
+  /* CC0 body is one static skinned mesh: give it a whole-body shamble + attack
+     lunge so it never reads as a frozen statue next to the animated props. */
+  if(v.charSkin){
+    const sk=v.charSkin.group,ph=phase*.5,bx=v.charSkin.baseX||0;
+    sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.055*moving,6,dt);
+    sk.rotation.x=U.damp(sk.rotation.x,bx-.045*moving-(e.attackT>0?.13:0),5,dt);
+    sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.028*moving,7,dt);
+    sk.position.y=U.damp(sk.position.y,(v.charSkin.baseY||0)+Math.abs(Math.sin(ph))*.022*moving,6,dt);
+  }
   if(p.legs){
     for(let i=0;i<2;i++){
       const s=i?1:-1;
@@ -742,7 +789,7 @@ function allyTag(def){
 KF.buildAlly=function(key){
   const def=KF.ALLY_TYPES.find(d=>d.key===key)||KF.ALLY_TYPES[0];
   const root=new T.Group(),body=new T.Group();root.add(body);
-  const uni=cloth(def.hex),vest=cloth(0x2b343b),dark=cloth(0x171d22),
+  const uni=cloth(def.hex),vest=denim(0x2b343b),dark=denim(0x171d22),
         gear=steel(0x4a555e),boot=cloth(0x12171b),skin=flesh(0xc8a084),
         accent=glowMat(new T.Color(def.css).getHex(),.92);
   const mats=[uni,vest,dark,gear,boot,skin,accent];
@@ -799,6 +846,9 @@ KF.buildAlly=function(key){
     add(hp,bg(.045,.14,.03),accent,0,.20,.30);         /* medic cross on helmet */
   }
 
+  /* low-poly shell snapshot: everything built so far is replaced by a CC0
+     realistic soldier when one is loaded. The gun built below stays visible. */
+  const coreMeshes=[];body.traverse(o=>{if(o.isMesh)coreMeshes.push(o);});
   /* weapon: distinct per perk, muzzle points down +Z (the ally's facing) */
   const gun=new T.Group();gun.position.set(0,1.64,.74);body.add(gun);
   const gdark=steel(0x20262b),gmid=steel(0x3e474e);mats.push(gdark,gmid);
@@ -835,18 +885,40 @@ KF.buildAlly=function(key){
   shadow.rotation.x=-Math.PI/2;shadow.position.y=.02;root.add(shadow);
   const tag=allyTag(def);root.add(tag.sprite);
 
-  return {def,root,body,legs,shins,arms,gun,muzzle,muzzleHalo,shadow,tag,
-    muzzleTip:muzzle,mats,flashT:0,downRot:(Math.random()<.5?-1:1)*1.42};
+  const out={def,root,body,legs,shins,arms,gun,muzzle,muzzleHalo,shadow,tag,
+    muzzleTip:muzzle,mats,coreMeshes:coreMeshes,charSkin:null,
+    flashT:0,downRot:(Math.random()<.5?-1:1)*1.42};
+  if(KF.chars&&KF.chars.hasAlly(def.key)){
+    const sk=KF.chars.makeAlly(def.key,def);
+    if(sk){body.add(sk.group);coreMeshes.forEach(o=>{o.visible=false;});
+      mats.push(sk.material);out.charSkin=sk;}
+  }
+  return out;
 };
 
 KF.animateAlly=function(a,dt,t){
   const v=a.vis;
+  /* CC0 soldier is a static mesh: carry the same walk rhythm through the body
+     so the squad never looks like a cardboard standee next to animated Zeds. */
+  const sk=v.charSkin&&v.charSkin.group;
+  if(sk){
+    const ph=t*(6.4+a.speed*1.1)+a.seed,walk=a.moving?1:0;
+    sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.028*walk,7,dt);
+    sk.rotation.x=U.damp(sk.rotation.x,-.035*walk-(v.flashT>0?.018:0),7,dt);
+    sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.016*walk,7,dt);
+  }
+  v.skinFlash=Math.max(0,(v.skinFlash||0)-dt);
+  if(v.charSkin){
+    const m=v.charSkin.material,f=U.clamp(v.skinFlash/.18,0,1);
+    m.emissive.setRGB(f*.30+f*Math.sin(t*40)*.04,f*.045,f*.035);
+  }
   if(a.down){
     v.body.rotation.z=U.damp(v.body.rotation.z,v.downRot,6,dt);
     v.body.rotation.x=U.damp(v.body.rotation.x,.10,6,dt);
     v.body.position.y=U.damp(v.body.position.y,.30,5,dt);
     v.muzzle.visible=false;v.muzzleHalo.visible=false;
     v.shadow.position.x=U.damp(v.shadow.position.x,-Math.sign(v.downRot)*.7,4,dt);
+    if(sk)sk.rotation.x=U.damp(sk.rotation.x,-.18,4,dt);
     return;
   }
   v.body.rotation.z=U.damp(v.body.rotation.z,0,6,dt);
