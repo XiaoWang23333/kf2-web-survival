@@ -1,0 +1,206 @@
+/* KILLING FLOOR 2 — WEB EDITION
+   Real keyboard/mouse playthrough over the Chrome DevTools Protocol.
+
+   Unlike the assertion suites (which synthesise DOM KeyboardEvent/MouseEvent),
+   this drives the browser's own input pipeline with Input.dispatchKeyEvent and
+   Input.dispatchMouseEvent: the same path a physical keyboard and mouse take.
+   It records telemetry, frame rate, runtime errors and screenshots so a human
+   (or an unattended optimisation round) can actually judge how the game feels.
+
+   Usage:
+     CDP_PORT=9262 node tools/kbm_play.js [url] [seconds] [outputDir]
+   Env: CDP_PORT, SHOT_DIR, REPORT, SECONDS, KF2_URL
+   Output: <outputDir>/report.json plus numbered PNG frames. */
+const fs=require('fs'),path=require('path');
+const PORT=process.env.CDP_PORT||'9262';
+const BASE='http://127.0.0.1:'+PORT;
+const URL=process.argv[2]||process.env.KF2_URL||'http://127.0.0.1:8123/index.html';
+const SECONDS=+(process.argv[3]||process.env.SECONDS||90);
+const OUT=process.argv[4]||process.env.SHOT_DIR||
+  path.join(process.env.TEMP||'/tmp','kf2_kbm_'+Date.now());
+const REPORT=process.env.REPORT||path.join(OUT,'report.json');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+fs.mkdirSync(OUT,{recursive:true});
+
+/* physical-layout virtual key codes for the keys the game listens to */
+const VK={KeyW:87,KeyA:65,KeyS:83,KeyD:68,ShiftLeft:16,Space:32,KeyR:82,KeyQ:81,
+  KeyG:71,KeyF:70,KeyV:86,KeyE:69,Escape:27,Enter:13,ArrowUp:38,ArrowDown:40,
+  ArrowLeft:37,ArrowRight:39,Digit1:49,Digit2:50,Digit3:51,Digit4:52,Digit5:53,
+  Digit6:54,Digit7:55,Digit8:56,Digit9:57,Digit0:48,Tab:9};
+
+async function main(){
+  const list=await (await fetch(BASE+'/json/list')).json();
+  const page=list.find(t=>t.type==='page'&&t.webSocketDebuggerUrl);
+  if(!page)throw new Error('NO_PAGE');
+  const ws=new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((res,rej)=>{ws.onopen=res;ws.onerror=rej;});
+  let id=0;const pending=new Map(),errors=[];
+  ws.onmessage=ev=>{
+    const m=JSON.parse(ev.data);
+    if(m.id&&pending.has(m.id)){
+      const p=pending.get(m.id);pending.delete(m.id);
+      m.error?p.rej(new Error(JSON.stringify(m.error))):p.res(m.result);
+    }
+    if(m.method==='Runtime.exceptionThrown'){
+      const d=m.params.exceptionDetails;
+      errors.push({t:+(process.uptime().toFixed(1)),text:d.text,
+        detail:d.exception&&d.exception.description||''});
+    }
+    if(m.method==='Runtime.consoleAPICalled'&&m.params.type==='error')
+      errors.push({t:+(process.uptime().toFixed(1)),text:'CONSOLE '+
+        m.params.args.map(a=>a.value||a.description||'').join(' ')});
+  };
+  const send=(method,params={})=>new Promise((res,rej)=>{
+    const i=++id;pending.set(i,{res,rej});
+    ws.send(JSON.stringify({id:i,method,params}));
+    setTimeout(()=>{if(pending.has(i)){pending.delete(i);rej(new Error('timeout '+method));}},45000);
+  });
+  const ev=async e=>{
+    const r=await send('Runtime.evaluate',{expression:e,returnByValue:true,awaitPromise:true});
+    if(r.exceptionDetails)throw new Error('EVAL '+r.exceptionDetails.text+' '+
+      (r.exceptionDetails.exception||{}).description);
+    return r.result.value;
+  };
+  const j=async e=>JSON.parse(await ev(e));
+  const key=(code,type)=>send('Input.dispatchKeyEvent',{
+    type:type,code:code,key:code.length===1?code.toLowerCase():code,
+    windowsVirtualKeyCode:VK[code]||0,nativeVirtualKeyCode:VK[code]||0,
+    modifiers:0});
+  const mouse=(type,x,y,button,buttons)=>send('Input.dispatchMouseEvent',{
+    type:type,x:Math.round(x),y:Math.round(y),button:button||'none',
+    buttons:buttons===undefined?0:buttons,clickCount:type==='mousePressed'||type==='mouseReleased'?1:0,
+    pointerType:'mouse'});
+  const wheel=(dy,x,y)=>send('Input.dispatchMouseEvent',{
+    type:'mouseWheel',x:Math.round(x),y:Math.round(y),deltaX:0,deltaY:dy,
+    button:'none',buttons:0,pointerType:'mouse'});
+  const shot=async n=>{
+    const r=await send('Page.captureScreenshot',{format:'png'});
+    fs.writeFileSync(path.join(OUT,n+'.png'),Buffer.from(r.data,'base64'));
+  };
+
+  await send('Runtime.enable');await send('Page.enable');
+  await send('Emulation.setDeviceMetricsOverride',{
+    width:1600,height:900,deviceScaleFactor:1,mobile:false});
+  await send('Page.bringToFront');
+  await send('Page.navigate',{url:URL+(URL.includes('?')?'&':'?')+'kbm='+Date.now()});
+  for(let i=0;i<60;i++){
+    if(await ev('!!(window.KF&&KF.ready&&KF.dest)'))break;
+    await sleep(400);
+  }
+  /* frame-rate probe in the page itself (real rAF cadence, not a JS timer) */
+  await ev(`(function(){window.__fps={n:0,t0:performance.now(),samples:[],last:0};
+    var f=window.__fps;function tick(now){f.n++;
+      if(now-f.last>=1000){f.samples.push(Math.round(f.n*1000/(now-f.last)));f.n=0;f.last=now;}
+      requestAnimationFrame(tick);}f.last=performance.now();requestAnimationFrame(tick);return 1;})()`);
+  /* start the game with a real mouse click on the button */
+  const btn=await j(`JSON.stringify((function(){var b=document.getElementById('btnStart');
+    var r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})())`);
+  await mouse('mouseMoved',btn.x,btn.y);
+  await mouse('mousePressed',btn.x,btn.y,'left',1);
+  await mouse('mouseReleased',btn.x,btn.y,'left',0);
+  await sleep(1200);
+  const started=await ev(`KF.debug().mode`);
+  if(started!=='playing')throw new Error('GAME_DID_NOT_START:'+started);
+  /* glide the cursor from the menu button to centre in small steps: one big
+     jump would be read as a huge look delta and slam the camera into the sky */
+  for(let s=1;s<=10;s++)
+    await mouse('mouseMoved',btn.x+(800-btn.x)*s/10,btn.y+(450-btn.y)*s/10);
+
+  const telemetry=[],findings=[],fps=[];
+  let mx=800,my=450,frame=0;
+  const t0=Date.now();
+  for(let sec=0;sec<SECONDS;sec+=3){
+    /* ---- movement: hold a direction for the whole beat ---- */
+    const dir=['KeyW','KeyA','KeyD','KeyS'][Math.floor(sec/3)%4];
+    await key(dir,'keyDown');
+    if(sec%12===6)await key('ShiftLeft','keyDown');
+    /* ---- look around with short, symmetric mouse strokes ----
+       Large jumps made the fallback look handler slam the camera into the sky;
+       a real hand moves in small back-and-forth sweeps near the centre. */
+    for(let s=0;s<6;s++){
+      const nx=800+Math.sin(sec*.37+s*.85)*55;
+      const ny=450+Math.cos(sec*.29+s*.95)*22;
+      await mouse('mouseMoved',nx,ny);
+      mx=nx;my=ny;
+    }
+    /* keep the review frames roughly level if earlier strokes accumulated */
+    const aim=await j(`JSON.stringify({p:KF.debug().pitch,hp:KF.debug().hp,mode:KF.debug().mode})`);
+    if(Math.abs(aim.p)>.35){
+      const dir=aim.p>0?1:-1;
+      let y=450;
+      for(let s=0;s<8;s++){y+=dir*70;await mouse('mouseMoved',mx,y);}
+      mx=800;my=450;
+      await mouse('mouseMoved',mx,my);
+    }
+    /* a real player heals when hurt and restarts after dying */
+    if(aim.hp<55)await key('KeyQ','keyDown'),await key('KeyQ','keyUp');
+    if(aim.mode==='end'){
+      const b=await j(`JSON.stringify((function(){var b=document.getElementById('btnRestart');
+        var r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};})())`);
+      for(let s=1;s<=8;s++)await mouse('mouseMoved',mx+(b.x-mx)*s/8,my+(b.y-my)*s/8);
+      await mouse('mousePressed',b.x,b.y,'left',1);
+      await mouse('mouseReleased',b.x,b.y,'left',0);
+      mx=b.x;my=b.y;await sleep(800);
+    }
+    /* ---- occasional actions ---- */
+    if(sec%9===0)await key('Digit'+((Math.floor(sec/9)%9)+1),'keyDown');
+    if(sec%9===0)await key('Digit'+((Math.floor(sec/9)%9)+1),'keyUp');
+    if(sec%15===3)await key('KeyR','keyDown'),await key('KeyR','keyUp');
+    if(sec%18===6)await key('KeyE','keyDown'),await key('KeyE','keyUp');
+    if(sec%21===9)await key('KeyV','keyDown'),await key('KeyV','keyUp');
+    if(sec%24===12)await key('KeyG','keyDown'),await key('KeyG','keyUp');
+    if(sec%12===0)await wheel(120,mx,my);
+    /* ---- fire: hold left button, with intermittent ADS ---- */
+    const ads=sec%12===3;
+    if(ads)await mouse('mousePressed',mx,my,'right',2);
+    await mouse('mousePressed',mx,my,'left',ads?3:1);
+    await sleep(1400);
+    await mouse('mouseReleased',mx,my,'left',ads?2:0);
+    if(ads)await mouse('mouseReleased',mx,my,'right',0);
+    await key(dir,'keyUp');await key('ShiftLeft','keyUp');
+    await sleep(900);
+    const s=await j(`JSON.stringify((function(){
+      var d=KF.debug(),v=KF.debugView(),f=window.__fps;
+      return {mode:d.mode,wave:d.wave,zeds:d.zeds,queue:d.queue,hp:d.hp,armor:d.armor,
+        dosh:d.dosh,wpn:d.wpn,ammo:d.ammo,ads:d.ads,firing:d.firing,keys:Object.keys(d.keys||{}),
+        locked:d.locked,lockFailed:d.lockFailed,pointerX:d.pointerX,
+        fov:v.fov,shoulder:v.shoulder,
+        dest:KF.dest.debug(),zt:KF.debugZt(),
+        fpsSamples:f?f.samples.slice(-4):[]};})())`);
+    telemetry.push(Object.assign({t:sec+3},s));
+    if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
+    await shot('f'+String(frame).padStart(2,'0'));
+    frame++;
+  }
+  const elapsed=+((Date.now()-t0)/1000).toFixed(1);
+  /* ---- heuristics: turn telemetry into an actual review list ---- */
+  const avg=a=>a.length?+(a.reduce((x,y)=>x+y,0)/a.length).toFixed(1):0;
+  const lowFps=fps.filter(f=>f<30).length;
+  if(errors.length)findings.push('运行时异常 '+errors.length+' 条');
+  /* headless software rendering tops out around 40-50fps on an empty scene;
+     only flag a genuine regression below that baseline */
+  if(fps.length&&avg(fps)<32)findings.push('平均帧率偏低 avg='+avg(fps));
+  if(lowFps>5)findings.push('卡顿帧 '+lowFps+' 次 (<30fps)');
+  const maxZeds=Math.max(...telemetry.map(t=>t.zeds||0));
+  if(maxZeds>26)findings.push('同屏 Zed 过多 peak='+maxZeds);
+  const maxChunks=Math.max(...telemetry.map(t=>t.dest?t.dest.chunks:0));
+  if(maxChunks>=180)findings.push('碎屑池接近上限 peak='+maxChunks);
+  const maxLimbs=Math.max(...telemetry.map(t=>t.dest?t.dest.limbs:0));
+  if(maxLimbs>20)findings.push('脱落肢体堆积 peak='+maxLimbs);
+  const deaths=telemetry.filter(t=>t.mode==='end').length;
+  if(deaths)findings.push('试玩中阵亡 '+deaths+' 次采样');
+  const noProgress=telemetry.length>4&&
+    new Set(telemetry.slice(-4).map(t=>t.wave)).size===1&&
+    telemetry.slice(-4).every(t=>t.queue===0&&t.zeds>0);
+  if(noProgress)findings.push('波次疑似停滞（队列空但 Zed 未清）');
+  if(telemetry.every(t=>t.lockFailed))findings.push('pointer lock 始终失败，只能走降级视角');
+  const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
+    started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
+    peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},
+    findings:findings,telemetry:telemetry,out:OUT};
+  fs.writeFileSync(REPORT,JSON.stringify(report,null,2));
+  console.log('KBM_DONE',JSON.stringify({elapsed:elapsed,frames:frame,errors:errors.length,
+    fps:report.fps,peaks:report.peaks,findings:findings,report:REPORT}));
+  ws.close();
+}
+main().catch(e=>{console.error('KBM_FATAL',e.message);process.exit(1);});

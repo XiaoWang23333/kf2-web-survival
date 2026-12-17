@@ -679,7 +679,7 @@ function fire(){
     z.hp-=dmg;
     /* voxel destruction: chip the exact struck region, then sever the limb
        when that region's own durability is gone */
-    const broke=KF.dest.hit(z,target,point,dmg,head);
+    const broke=KF.dest.hit(z,target,point,dmg,head,i<4);
     if(broke&&broke.detached){anySever=true;addZt(4);
       feed('<span style="color:#ff8a4a">肢体断裂 / LIMB SEVERED</span>');}
     z.flash=.16;z.stagger=Math.max(z.stagger,head?.16:.07);
@@ -1219,7 +1219,10 @@ function allyFire(a,z,forceHit){
     const dmg=a.def.dmg*S.dmgMul*(S.ztActive>0?1.35:1)*(head?1.5:1)*
       zedMul(z,head)*(z.def.boss?.82:1)*markMul(z);
     z.hp-=dmg;
-    const broke=KF.dest.hit(z,destMesh(z,head),to,dmg,head);
+    /* squad fire still wears down / severs limbs, but only the player's own
+       hits spray voxel chips — three autonomous teammates otherwise saturate
+       the debris pool on every volley */
+    const broke=KF.dest.hit(z,destMesh(z,head),to,dmg,head,false);
     if(broke&&(broke.detached||broke.shed))rebuildHits();
     z.flash=.14;z.stagger=Math.max(z.stagger,.06);
     z.vis.setFlash(head?1:.45);

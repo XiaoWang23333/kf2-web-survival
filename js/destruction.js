@@ -8,52 +8,58 @@
 const KF=window.KF,T=THREE,U=KF.util;
 const D=KF.dest={};
 const MAX_CHUNKS=190,MAX_LIMBS=26,GRAVITY=17;
-let scene=null,geo=null,pool=[],chunks=[],limbs=[],matCache=new Map(),enabled=true;
-D.stats={voxels:0,detached:0,calls:0};
+let scene=null,inst=null,chunks=[],limbs=[],enabled=true;
+D.stats={voxels:0,detached:0,calls:0,recycled:0};
+/* one InstancedMesh renders every voxel chip in a single draw call; the old
+   one-Mesh-per-chip pool cost up to 190 extra draw calls per frame */
+const _m4=new T.Matrix4(),_q=new T.Quaternion(),_e=new T.Euler(),_v3=new T.Vector3();
+const _col=new T.Color();
 
 D.init=function(sc){
   scene=sc;
-  geo=new T.BoxGeometry(1,1,1);
-  pool=[];chunks=[];limbs=[];matCache=new Map();
-  D.stats={voxels:0,detached:0,calls:0};
+  chunks=[];limbs=[];
+  D.stats={voxels:0,detached:0,calls:0,recycled:0};
+  inst=new T.InstancedMesh(new T.BoxGeometry(1,1,1),
+    new T.MeshLambertMaterial({color:0xffffff,flatShading:true}),MAX_CHUNKS);
+  inst.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  for(let i=0;i<MAX_CHUNKS;i++)inst.setColorAt(i,_col.setHex(0x8c3b32));
+  inst.count=0;inst.frustumCulled=false;inst.castShadow=false;inst.receiveShadow=false;
+  scene.add(inst);
 };
-function material(color){
-  const c=(color&&color.isColor)?color:new T.Color(color===undefined?0x8c3b32:color);
-  const k=c.getHex();
-  if(!matCache.has(k))matCache.set(k,new T.MeshLambertMaterial({color:c.clone(),flatShading:true}));
-  return matCache.get(k);
+function colorOf(color){
+  if(color&&color.isColor)return color.clone();
+  return new T.Color(color===undefined?0x8c3b32:color);
 }
-function take(){
-  if(pool.length)return pool.pop();
-  const m=new T.Mesh(geo,material(0x8c3b32));
-  m.castShadow=false;m.receiveShadow=false;m.frustumCulled=false;
-  return m;
-}
-function give(c){
-  if(c.mesh.parent)c.mesh.parent.remove(c.mesh);
-  c.mesh.scale.setScalar(1);c.mesh.rotation.set(0,0,0);
-  if(pool.length<MAX_CHUNKS)pool.push(c.mesh);
-}
-function trim(){
-  while(chunks.length>MAX_CHUNKS){give(chunks.shift());}
+function flush(){
+  if(!inst)return;
+  let n=0;
+  for(const c of chunks){
+    if(n>=MAX_CHUNKS)break;
+    _e.set(c.rx,c.ry,c.rz);_q.setFromEuler(_e);
+    _v3.setScalar(c.size);
+    _m4.compose(c.pos,_q,_v3);
+    inst.setMatrixAt(n,_m4);
+    inst.setColorAt(n,c.color);
+    n++;
+  }
+  inst.count=n;
+  inst.instanceMatrix.needsUpdate=true;
+  if(inst.instanceColor)inst.instanceColor.needsUpdate=true;
 }
 
-/* ---------- voxel debris ---------- */
+/* ---------- voxel debris (pure physics data, rendered by InstancedMesh) ---------- */
 D.voxels=function(point,color,count,power){
   if(!scene||!enabled)return 0;
-  const n=Math.min(count||4,20),p=power||1;
+  const n=Math.min(count||4,20),p=power||1,col=colorOf(color);
   for(let i=0;i<n;i++){
-    /* recycle the oldest chip when the pool is saturated instead of dropping
-       the newest (the newest is the one the player is looking at) */
-    const mesh=chunks.length>=MAX_CHUNKS?chunks.shift().mesh:take();
-    const c={mesh:mesh,vel:new T.Vector3(),spin:new T.Vector3(),size:1,life:1,maxLife:1,grounded:false};
-    c.size=U.rand(.055,.155);
-    mesh.scale.setScalar(c.size);
-    mesh.position.copy(point);
-    mesh.position.x+=U.rand(-.10,.10);mesh.position.y+=U.rand(-.08,.12);mesh.position.z+=U.rand(-.10,.10);
-    mesh.rotation.set(U.rand(0,6.28),U.rand(0,6.28),U.rand(0,6.28));
-    mesh.material=material(color);
-    if(!mesh.parent)scene.add(mesh);
+    /* recycle the oldest chip when saturated instead of dropping the newest */
+    if(chunks.length>=MAX_CHUNKS){chunks.shift();D.stats.recycled++;}
+    const c={pos:new T.Vector3(),vel:new T.Vector3(),spin:new T.Vector3(),
+      rx:0,ry:0,rz:0,color:col,size:1,life:1,maxLife:1,grounded:false};
+    c.size0=U.rand(.055,.155);c.size=c.size0;
+    c.pos.copy(point);
+    c.pos.x+=U.rand(-.10,.10);c.pos.y+=U.rand(-.08,.12);c.pos.z+=U.rand(-.10,.10);
+    c.rx=U.rand(0,6.28);c.ry=U.rand(0,6.28);c.rz=U.rand(0,6.28);
     c.vel.set(U.rand(-2.3,2.3)*p,U.rand(1.0,4.4)*p,U.rand(-2.3,2.3)*p);
     c.spin.set(U.rand(-9,9),U.rand(-9,9),U.rand(-9,9));
     c.maxLife=U.rand(2.1,3.8);c.life=c.maxLife;
@@ -148,7 +154,7 @@ function detach(part,point,color){
     landed:false,flat:(Math.random()<.5?1:-1)*U.rand(1.25,1.60)});
   while(limbs.length>MAX_LIMBS){const old=limbs.shift();if(old.obj.parent)old.obj.parent.remove(old.obj);}
   D.stats.detached++;
-  D.voxels(point||center,color,16,1.35);
+  D.voxels(point||center,color,12,1.35);
 }
 
 /* Peel one decorative block off the region as its durability crosses each
@@ -169,15 +175,16 @@ function shedChips(part,point){
 }
 
 /* ---------- hit entry point ---------- */
-D.hit=function(z,mesh,point,dmg,head){
+D.hit=function(z,mesh,point,dmg,head,chip){
   if(!enabled||!z||!z.vis||!z.vis.dest)return null;
   D.stats.calls++;
   const key=(mesh&&mesh.userData.limb)||
     (mesh&&mesh.userData.part==='head'?'head':'torso')||'torso';
   const part=z.vis.dest.byKey.get(key);
   const col=mesh&&mesh.material&&mesh.material.color?mesh.material.color:0x8c3b32;
-  /* every hit chips cubes off the exact region that was struck */
-  D.voxels(point,col,3+Math.min(5,Math.floor((dmg||20)/14)),head?1.25:1);
+  /* every hit chips cubes off the exact region that was struck; shotguns pass
+     chip=false for later pellets so one shell cannot spawn 100+ cubes */
+  if(chip!==false)D.voxels(point,col,3+Math.min(5,Math.floor((dmg||20)/14)),head?1.25:1);
   if(!part||part.gone)return {key:key,detached:false};
   part.hp-=(dmg||0)*(head?1.15:1);
   const ratio=part.hp/part.max;
@@ -199,13 +206,13 @@ D.limbOf=function(mesh){return mesh&&(mesh.userData.limb||'torso')||'torso';};
 /* ---------- physics ---------- */
 D.stepChunks=function(dt){
   for(let i=chunks.length-1;i>=0;i--){
-    const c=chunks[i],m=c.mesh;
+    const c=chunks[i];
     c.vel.y-=GRAVITY*dt;
-    m.position.addScaledVector(c.vel,dt);
-    m.rotation.x+=c.spin.x*dt;m.rotation.y+=c.spin.y*dt;m.rotation.z+=c.spin.z*dt;
+    c.pos.addScaledVector(c.vel,dt);
+    c.rx+=c.spin.x*dt;c.ry+=c.spin.y*dt;c.rz+=c.spin.z*dt;
     const floor=c.size*.5;
-    if(m.position.y<floor){
-      m.position.y=floor;
+    if(c.pos.y<floor){
+      c.pos.y=floor;
       if(c.vel.y<0)c.vel.y=-c.vel.y*.34;
       c.vel.x*=.72;c.vel.z*=.72;
       c.spin.multiplyScalar(.70);
@@ -213,8 +220,8 @@ D.stepChunks=function(dt){
       if(Math.abs(c.vel.y)<.35)c.vel.y=0;
     }
     c.life-=dt;
-    if(c.life<=0){give(c);chunks.splice(i,1);continue;}
-    if(c.life<.65)m.scale.setScalar(c.size*Math.max(.05,c.life/.65));
+    if(c.life<=0){D.stats.recycled++;chunks.splice(i,1);continue;}
+    if(c.life<.65)c.size=c.size0*Math.max(.05,c.life/.65);
   }
 };
 D.stepLimbs=function(dt){
@@ -249,17 +256,19 @@ D.update=function(dt){
   if(!scene||!dt)return;
   D.stepChunks(Math.min(dt,.05));
   D.stepLimbs(Math.min(dt,.05));
+  flush();
 };
 D.reset=function(){
-  for(const c of chunks)give(c);
   chunks.length=0;
   for(const l of limbs){if(l.obj.parent)l.obj.parent.remove(l.obj);}
   limbs.length=0;
+  if(inst)inst.count=0;
 };
 D.debug=function(){
   const per={};
   for(const c of chunks){const k=c.grounded?'ground':'air';per[k]=(per[k]||0)+1;}
-  return {chunks:chunks.length,limbs:limbs.length,pool:pool.length,materials:matCache.size,
+  return {chunks:chunks.length,limbs:limbs.length,pool:D.stats.recycled,
+    instances:inst?inst.count:0,materials:1,
     physics:per,stats:Object.assign({},D.stats),
     limbList:limbs.map(l=>({y:+l.obj.position.y.toFixed(2),grounded:l.grounded,life:+l.life.toFixed(2)}))};
 };
