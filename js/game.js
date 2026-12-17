@@ -969,7 +969,8 @@ function updateZeds(dt,rt){
        separation and the player's own movement can all shove a zed into the
        camera within a single frame */
     separateFromPlayer(e);
-    KF.animateZed(e,dt,S.gameT);
+    KF.animateZed(e,dt,S.gameT,
+      Math.hypot(e.pos.x-player.pos.x,e.pos.z-player.pos.z)<2.0);
   }
   /* boss bar */
   const boss=S.zeds.find(z=>z.def.boss&&!z.dead);
@@ -1058,6 +1059,7 @@ function downAlly(a){
 function reviveAlly(a,auto){
   if(!a||!a.down)return;
   a.down=false;a.downT=0;a.hp=Math.round(a.maxHp*(auto?.5:.62));
+  a.vis.reviveT=1.3;                     /* stand-up animation */
   a.fireCd=.6;a.healCd=3;a.ammo=a.def.mag;a.reloading=false;
   feed('<span style="color:#7fe0a0">'+a.name+
     (auto?' 自行归队 / BACK IN FIGHT':' 已救起 / REVIVED')+'</span>');
@@ -1358,6 +1360,7 @@ function activateZtAbilities(){
   const ab=S.ztAb;
   if(ab.active)endZtAbilities();
   ab.active=true;ab.shield=48;ab.ripple=0;ab.healT=1.15;
+  KF.ztAbilityActive=true;                 /* squad animation flourish */
   S.allies.forEach(a=>ztAddRing(a.pos,(ABIL[a.key]||ABIL.commando).color,a.key));
   ab.dome=ztMakeDome();
   ztHeal(28,true);
@@ -1413,6 +1416,7 @@ function endZtAbilities(){
   if(ab.dome){ztDispose(ab.dome);ab.dome=null;}
   S.zeds.forEach(z=>{z.marked=false;});
   ab.active=false;ab.shield=0;ab.ripple=0;ab.healT=0;ab.freeze=false;
+  KF.ztAbilityActive=false;
   if(D.ztAbilities)D.ztAbilities.classList.remove('on');
   S.squadCache='';renderSquad();
 }
@@ -1912,6 +1916,11 @@ function loop(now){
     hudFrame(rt);
   }
   if(S.mode==='loading'||S.mode==='menu'||S.mode==='end'){
+    /* the cover gallery idles / breathes instead of standing frozen */
+    (S.specimens||[]).forEach((sp,i)=>{
+      const d=sp.userData&&sp.userData.driver;
+      if(d)d.tick(rt,{action:i%7===3?'Walk':'Idle',rate:.55+(i%3)*.10,oneshot:false});
+    });
     const a=S.realT*.11;
     /* closer orbit so the CC0 character gallery actually reads on the cover */
     camera.position.set(Math.cos(a)*19.5,7.6+Math.sin(a*.6)*1.3,Math.sin(a)*19.5);

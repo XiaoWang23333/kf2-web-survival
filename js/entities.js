@@ -152,6 +152,36 @@ function humanoid(cfg){
   return vis;
 }
 
+/* ==================== PROPS FOLLOW THE SKELETON ====================
+   Per-class props (riot helmets/visors, slasher blades, scrake chainsaw, Hans'
+   launcher and shoulder armour, belly sacs) are built on the procedural hinge
+   pivots AFTER the low-poly shell snapshot. Once the realistic body is driven
+   by a real skeleton those pivots no longer describe where the limbs are, so
+   re-parent each visible prop onto the matching bone with attach() (which
+   preserves its world transform). Hit meshes ride along, so hit boxes and
+   headshot surfaces finally move with the animation too. */
+function attachPropsToBones(vis,sk){
+  const skel=sk.skeleton;
+  if(!skel||!vis.pivots)return;
+  const core=new Set(vis.coreMeshes),p=vis.pivots,props=[];
+  vis.body.traverse(o=>{
+    if(o.isMesh&&!o.isSkinnedMesh&&!core.has(o)&&o!==sk.mesh&&!o.userData.charSkin)props.push(o);
+  });
+  if(!props.length)return;
+  vis.root.updateMatrixWorld(true);
+  for(const o of props){
+    let n='Torso';
+    if(o.parent===p.head)n='Head';
+    else if(p.forearms&&p.forearms[0]===o.parent)n='LowerArmL';
+    else if(p.forearms&&p.forearms[1]===o.parent)n='LowerArmR';
+    else if(p.arms&&p.arms[0]===o.parent)n='UpperArmL';
+    else if(p.arms&&p.arms[1]===o.parent)n='UpperArmR';
+    else if(o.position.y>1.95)n='Neck';
+    const b=skel.getBoneByName(n);
+    if(b)b.attach(o);
+  }
+}
+
 /* ============================== AUTOMATIC GROUNDING ============================== */
 /* Every zed has different leg lengths, hunch and props (chainsaws, backpacks,
    capes). Hand-tuned lift constants inevitably sink or float some of them, so
@@ -423,6 +453,7 @@ KF.buildZed=function(key){
       vis.mats.push(sk.material);
       vis.charSkin=sk;
       if(d.stealth)sk.material.transparent=true;
+      attachPropsToBones(vis,sk);
     }
   }
 
@@ -452,7 +483,7 @@ KF.buildZed=function(key){
 };
 
 /* ---------- zed animation ---------- */
-KF.animateZed=function(e,dt,t){
+KF.animateZed=function(e,dt,t,nearCam){
   const v=e.vis,p=v.pivots;
   if(e.dead){
     e.deadT+=dt;
@@ -470,20 +501,54 @@ KF.animateZed=function(e,dt,t){
     /* slide the contact shadow under the fallen body */
     const sx=v.deathRotZ?-Math.sign(v.deathRotZ)*.9:0;
     v.shadow.position.x=U.damp(v.shadow.position.x,sx,4,dt);
+    /* A low-gain Death clip gives the limbs a dying flail while the validated
+       procedural side-fall (measured by groundZed) still lays the body down:
+       a full-weight skeletal collapse would double-drop the hips and leave the
+       corpse floating above its own shadow. */
+    if(v.charSkin&&v.charSkin.driver)
+      v.charSkin.driver.tick(dt,{action:'Death',rate:.82,gain:.30,oneshot:true});
     if(e.deadT>1.7){ const a=U.clamp(1-(e.deadT-1.7)/1.3,0,1); v.setAlpha(a); v.shadow.material.opacity=.42*a; }
     return;
   }
   const sp=e.speed*e.slowFactor, moving=e.moving?1:0;
   const phase=t*(4.0+sp*1.6)+e.seed;
   const amp=.34*moving*U.clamp(sp/2.2,.3,1.35);
-  /* CC0 body is one static skinned mesh: give it a whole-body shamble + attack
-     lunge so it never reads as a frozen statue next to the animated props. */
+  /* Skeletal animation: one of 17 authored clips per state, crossfaded and
+     de-synced by a per-instance phase + rate. Crawlers keep a purpose-built
+     rigid crouch animation because their GLB is already posed on all fours. */
   if(v.charSkin){
-    const sk=v.charSkin.group,ph=phase*.5,bx=v.charSkin.baseX||0;
-    sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.055*moving,6,dt);
-    sk.rotation.x=U.damp(sk.rotation.x,bx-.045*moving-(e.attackT>0?.13:0),5,dt);
-    sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.028*moving,7,dt);
-    sk.position.y=U.damp(sk.position.y,(v.charSkin.baseY||0)+Math.abs(Math.sin(ph))*.022*moving,6,dt);
+    const sk=v.charSkin.group;
+    if(v.charSkin.driver){
+      let act='Idle',rate=U.clamp(.72+sp/3.1,.70,1.55),gain=1;
+      if(e.attackT>0){
+        /* At the 1.25m melee gap a full-strength swing drives bone-mounted
+           blades / shields through the camera near plane and cuts a huge flat
+           triangle across the screen. Blend the attack pose halfway back to the
+           bind pose only for zeds standing in the player's face. */
+        if(nearCam)gain=.52;
+        act=e.def.scream?'Victory':
+            (e.def.ranged||e.def.projectile)?'Shoot_OneHanded':
+            (e.def.dualBlade||e.def.blade||e.def.chainsaw||e.def.fists)?'SwordSlash':'Punch';
+        rate=1.15;
+      }else if(e.flash>.10||e.stagger>.20){act='RecieveHit';rate=1.20;}
+      else if(e.def.dodge&&moving&&e.dodgeT<.12){act='Roll';rate=1.05;}
+      else if(e.rage){act='Run';rate=1.28;}
+      else if(moving){
+        const carry=e.def.bloat||e.def.cyst||e.def.riot||e.def.pound;
+        act=sp>2.85?(carry?'Run_Carry':'Run'):(carry?'Walk_Carry':'Walk');
+      }else act='Idle';
+      v.charSkin.driver.tick(dt,{action:act,rate:rate,gain:gain,oneshot:false});
+      /* a whisper of whole-body sway on top of the skeleton keeps the crowd soft */
+      sk.rotation.z=U.damp(sk.rotation.z,Math.sin(phase*.5)*.016*moving,6,dt);
+    }else{
+      const ph=phase*.5,bx=v.charSkin.baseX||0,crawl=!!v.crawler;
+      const amp2=crawl?2.1:1;
+      sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.055*moving*amp2,6,dt);
+      sk.rotation.x=U.damp(sk.rotation.x,bx-(crawl?.11:.045)*moving-(e.attackT>0?(crawl?.26:.13):0),6,dt);
+      sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.028*moving*amp2,7,dt);
+      sk.position.y=U.damp(sk.position.y,(v.charSkin.baseY||0)+Math.abs(Math.sin(ph))*(crawl?.055:.022)*moving,8,dt);
+      sk.position.z=U.damp(sk.position.z,crawl?Math.sin(ph*.5)*.075*moving:0,5,dt);
+    }
   }
   if(p.legs){
     for(let i=0;i<2;i++){
@@ -891,26 +956,43 @@ KF.buildAlly=function(key){
   if(KF.chars&&KF.chars.hasAlly(def.key)){
     const sk=KF.chars.makeAlly(def.key,def);
     if(sk){body.add(sk.group);coreMeshes.forEach(o=>{o.visible=false;});
-      mats.push(sk.material);out.charSkin=sk;}
+      mats.push(sk.material);out.charSkin=sk;
+      /* the weapon rides the right hand bone, so muzzle flashes and tracers
+         originate from the animated firing pose instead of a fixed chest box */
+      const hand=sk.skeleton&&sk.skeleton.getBoneByName('FistR');
+      if(hand){root.updateMatrixWorld(true);hand.attach(gun);}
+    }
   }
   return out;
 };
 
 KF.animateAlly=function(a,dt,t){
   const v=a.vis;
-  /* CC0 soldier is a static mesh: carry the same walk rhythm through the body
-     so the squad never looks like a cardboard standee next to animated Zeds. */
-  const sk=v.charSkin&&v.charSkin.group;
+  const sk=v.charSkin&&v.charSkin.group,driver=v.charSkin&&v.charSkin.driver;
   if(sk){
     const ph=t*(6.4+a.speed*1.1)+a.seed,walk=a.moving?1:0;
-    sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.028*walk,7,dt);
-    sk.rotation.x=U.damp(sk.rotation.x,-.035*walk-(v.flashT>0?.018:0),7,dt);
-    sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.016*walk,7,dt);
+    sk.rotation.z=U.damp(sk.rotation.z,Math.sin(ph)*.018*walk,7,dt);
+    sk.rotation.x=U.damp(sk.rotation.x,-.022*walk-(v.flashT>0?.012:0),7,dt);
+    sk.position.x=U.damp(sk.position.x,Math.sin(ph)*.010*walk,7,dt);
   }
   v.skinFlash=Math.max(0,(v.skinFlash||0)-dt);
+  v.reviveT=Math.max(0,(v.reviveT||0)-dt);
   if(v.charSkin){
     const m=v.charSkin.material,f=U.clamp(v.skinFlash/.18,0,1);
     m.emissive.setRGB(f*.30+f*Math.sin(t*40)*.04,f*.045,f*.035);
+  }
+  /* 17-clip state machine: firing, reloading, hit reaction, Zed-Time flourish,
+     stand-up after a revive and downed defeat are all separate animations. */
+  if(driver){
+    let act='Idle',rate=U.clamp(.85+a.speed/7,.85,1.35),one=false;
+    if(a.down){act='Defeat';rate=1;one=true;}
+    else if(v.reviveT>0){act='StandUp';rate=1.1;one=true;}
+    else if(KF.ztAbilityActive){act='Victory';rate=1.05;one=true;}
+    else if(v.skinFlash>.05){act='RecieveHit';rate=1.2;}
+    else if(v.flashT>0){act='Shoot_OneHanded';rate=1.35;}
+    else if(a.reloading){act='PickUp';rate=1.15;}
+    else if(a.moving){act=a.speed>4.9?'Run':'Walk';}
+    driver.tick(dt,{action:act,rate:rate,oneshot:one,gain:a.down?.45:1});
   }
   if(a.down){
     v.body.rotation.z=U.damp(v.body.rotation.z,v.downRot,6,dt);
