@@ -39,6 +39,15 @@ function chipScale(c,cam){
   if(!cam)return c.size;
   return c.size*U.clamp((c.pos.distanceTo(cam.position)-.40)/1.10,0,1);
 }
+/* A severed arm is ~1m long: drifting within arm's reach of the eye it paints
+   an opaque full-height slab over the crosshair. Scale limbs down smoothly as
+   they approach the camera, exactly like chips. Transform only — the limbs
+   keep their shared zed materials, physics, lifetime and recycle counts, so
+   gore at normal range is unchanged. */
+function limbScale(o,cam){
+  if(!cam)return 1;
+  return U.clamp((o.position.distanceTo(cam.position)-.45)/1.55,0,1);
+}
 function flush(){
   if(!inst)return;
   const cam=KF.post&&KF.post.camera;
@@ -235,6 +244,7 @@ D.stepChunks=function(dt){
   }
 };
 D.stepLimbs=function(dt){
+  const cam=KF.post&&KF.post.camera;
   for(let i=limbs.length-1;i>=0;i--){
     const l=limbs[i],o=l.obj;
     l.vel.y-=GRAVITY*dt;
@@ -258,8 +268,9 @@ D.stepLimbs=function(dt){
     }
     l.life-=dt;
     if(l.life<=0){if(o.parent)o.parent.remove(o);limbs.splice(i,1);continue;}
-    /* shrink away in the last beat so the floor never fills with old limbs */
-    if(l.life<.9){const k=Math.max(.05,l.life/.9);o.scale.setScalar(l.scale*k);}
+    /* shrink away in the last beat so the floor never fills with old limbs;
+       also shrink (render-only) when the limb drifts close to the eye */
+    o.scale.setScalar(l.scale*(l.life<.9?Math.max(.05,l.life/.9):1)*limbScale(o,cam));
   }
 };
 D.update=function(dt){
@@ -276,7 +287,8 @@ D.reset=function(){
 };
 D.debug=function(){
   const per={};const cam=KF.post&&KF.post.camera;
-  let chipAng=0,nearChips=0;
+  const _bs=new T.Vector3();
+  let chipAng=0,nearChips=0,limbAng=0,nearLimbs=0;
   for(const c of chunks){
     const k=c.grounded?'ground':'air';per[k]=(per[k]||0)+1;
     if(cam){
@@ -285,9 +297,17 @@ D.debug=function(){
       if(a>.10)nearChips++;
     }
   }
+  if(cam)for(const l of limbs){
+    const o=l.obj,d=Math.max(.001,o.position.distanceTo(cam.position));
+    const s=new T.Box3().setFromObject(o).getSize(_bs);
+    const a=Math.max(s.x,s.y,s.z)/d;
+    limbAng=Math.max(limbAng,a);
+    if(a>.85)nearLimbs++;
+  }
   return {chunks:chunks.length,limbs:limbs.length,pool:D.stats.recycled,
     instances:inst?inst.count:0,materials:1,
     chipAng:+chipAng.toFixed(3),nearChips:nearChips,
+    limbAng:+limbAng.toFixed(3),nearLimbs:nearLimbs,
     physics:per,stats:Object.assign({},D.stats),
     limbList:limbs.map(l=>({y:+l.obj.position.y.toFixed(2),grounded:l.grounded,life:+l.life.toFixed(2)}))};
 };

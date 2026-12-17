@@ -216,6 +216,9 @@ async function main(){
         viewKick:v.viewKick,shake:v.shake,
         /* angular size of the largest voxel chip on screen (rendered scale / eye distance) */
         chipAng:KF.dest.debug().chipAng,nearChips:KF.dest.debug().nearChips,
+        /* detached limbs are ~1m long: one at arm's length paints a full-height
+           opaque slab over the battlefield, just like an oversized chip */
+        limbAng:KF.dest.debug().limbAng,nearLimbs:KF.dest.debug().nearLimbs,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
     if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
@@ -291,6 +294,8 @@ async function main(){
      hides the zed under the crosshair; the near-camera shrink must keep it small */
   const chipPlate=telemetry.filter(t=>t.mode==='playing'&&t.chipAng>.14).length;
   if(chipPlate>=2)findings.push('近镜碎屑贴镜头大块 '+chipPlate+' 次采样');
+  const limbPlate=telemetry.filter(t=>t.mode==='playing'&&t.limbAng>.85).length;
+  if(limbPlate>=1)findings.push('近镜脱落肢体贴镜头大板 '+limbPlate+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},
