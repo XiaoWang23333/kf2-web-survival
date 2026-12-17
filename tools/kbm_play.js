@@ -214,6 +214,8 @@ async function main(){
         viewAim:KF.debugViewAim?KF.debugViewAim():0,
         /* chain melee hits must refresh the camera punch instead of stacking it */
         viewKick:v.viewKick,shake:v.shake,
+        /* angular size of the largest voxel chip on screen (rendered scale / eye distance) */
+        chipAng:KF.dest.debug().chipAng,nearChips:KF.dest.debug().nearChips,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
     if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
@@ -285,6 +287,10 @@ async function main(){
      and radial blur on top of each other while the player tried to aim */
   const kicked=telemetry.filter(t=>t.viewKick>1||t.shake>1.2).length;
   if(kicked>=2)findings.push('连续受击镜头冲击叠加 '+kicked+' 次采样');
+  /* a voxel chip that drifts close to the eye becomes a big opaque plate that
+     hides the zed under the crosshair; the near-camera shrink must keep it small */
+  const chipPlate=telemetry.filter(t=>t.mode==='playing'&&t.chipAng>.14).length;
+  if(chipPlate>=2)findings.push('近镜碎屑贴镜头大块 '+chipPlate+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

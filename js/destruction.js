@@ -30,13 +30,23 @@ function colorOf(color){
   if(color&&color.isColor)return color.clone();
   return new T.Color(color===undefined?0x8c3b32:color);
 }
+/* A chip is only ~0.15m across, but one that drifts to 0.5-0.9m from the eye
+   subtends 10-18deg and paints an opaque plate over the crosshair and the zed
+   behind it. Shrink chips smoothly as they approach the camera; physics, pool
+   counts and instance count are untouched, so gore feedback at normal range is
+   exactly the same. */
+function chipScale(c,cam){
+  if(!cam)return c.size;
+  return c.size*U.clamp((c.pos.distanceTo(cam.position)-.40)/1.10,0,1);
+}
 function flush(){
   if(!inst)return;
+  const cam=KF.post&&KF.post.camera;
   let n=0;
   for(const c of chunks){
     if(n>=MAX_CHUNKS)break;
     _e.set(c.rx,c.ry,c.rz);_q.setFromEuler(_e);
-    _v3.setScalar(c.size);
+    _v3.setScalar(chipScale(c,cam));
     _m4.compose(c.pos,_q,_v3);
     inst.setMatrixAt(n,_m4);
     inst.setColorAt(n,c.color);
@@ -265,10 +275,19 @@ D.reset=function(){
   if(inst)inst.count=0;
 };
 D.debug=function(){
-  const per={};
-  for(const c of chunks){const k=c.grounded?'ground':'air';per[k]=(per[k]||0)+1;}
+  const per={};const cam=KF.post&&KF.post.camera;
+  let chipAng=0,nearChips=0;
+  for(const c of chunks){
+    const k=c.grounded?'ground':'air';per[k]=(per[k]||0)+1;
+    if(cam){
+      const a=chipScale(c,cam)/Math.max(.001,c.pos.distanceTo(cam.position));
+      chipAng=Math.max(chipAng,a);
+      if(a>.10)nearChips++;
+    }
+  }
   return {chunks:chunks.length,limbs:limbs.length,pool:D.stats.recycled,
     instances:inst?inst.count:0,materials:1,
+    chipAng:+chipAng.toFixed(3),nearChips:nearChips,
     physics:per,stats:Object.assign({},D.stats),
     limbList:limbs.map(l=>({y:+l.obj.position.y.toFixed(2),grounded:l.grounded,life:+l.life.toFixed(2)}))};
 };
