@@ -635,6 +635,11 @@ P.init=function(renderer,scene,camera){
        float edge=smoothstep(.18,.82,length(d)*1.35);
        float lum=dot(col,vec3(.299,.587,.114));
        vec3 cold=mix(vec3(lum),col,.16)*vec3(.70,.84,1.32);
+       /* Saturated warm pixels are the zed bodies, blood and red props. The
+          cold grade used to flatten them to the same blue-grey as the arena,
+          so Zed-Time hid the targets it is meant to help the player pick out. */
+       float warm=smoothstep(.10,.42,(col.r-max(col.g,col.b))/max(col.r,.08));
+       cold=mix(cold,col*vec3(.94,.80,.86),.82*warm);
        col=mix(col,cold,zed*.92);
        col+=vec3(.18,.012,.03)*edge*zed*(.68+.32*sin(time*9.0));
        col*=1.0+.07*sin(time*7.0)*zed;
