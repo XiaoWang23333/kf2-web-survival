@@ -906,6 +906,7 @@ KF.buildAlly=function(key){
   muzzle.visible=false;gun.add(muzzle);
   const muzzleHalo=new T.Mesh(sph(.23,8),new T.MeshBasicMaterial({color:0xff6a20,fog:false,transparent:true,opacity:.38}));
   muzzleHalo.position.copy(muzzle.position);muzzleHalo.visible=false;gun.add(muzzleHalo);
+  mats.push(muzzle.material,muzzleHalo.material);
 
   /* contact shadow + name plate (name plate stays upright when downed) */
   const shadow=new T.Mesh(new T.PlaneGeometry(1.3,1.3),
@@ -914,8 +915,27 @@ KF.buildAlly=function(key){
   shadow.rotation.x=-Math.PI/2;shadow.position.y=.02;root.add(shadow);
   const tag=allyTag(def);root.add(tag.sprite);
 
-  return {def,root,body,legs,shins,arms,gun,muzzle,muzzleHalo,shadow,tag,
+  /* A squadmate pushed to the radial gap is 2-3 m from the eye but still fills
+     a third of the screen with an opaque torso + rifle, hiding flanking zeds.
+     Render-only fade (same pattern as the zeds' setAlpha): the mate keeps their
+     formation, AI, hits, damage and healing; only the material opacity moves.
+     Base opacities are remembered so glow / muzzle-flash materials survive. */
+  const vis={def,root,body,legs,shins,arms,gun,muzzle,muzzleHalo,shadow,tag,
     muzzleTip:muzzle,mats,flashT:0,downRot:(Math.random()<.5?-1:1)*1.42};
+  vis.setAlpha=(a)=>{
+    a=Number.isFinite(a)?U.clamp(a,0,1):1;
+    for(const m of mats){
+      if(m.userData.baseOpacity===undefined){
+        m.userData.baseOpacity=m.opacity===undefined?1:m.opacity;
+        m.userData.wasTransparent=!!m.transparent;
+      }
+      m.transparent=m.userData.wasTransparent||a<.999;
+      m.opacity=a*m.userData.baseOpacity;
+      m.depthWrite=a>.90;
+    }
+    tag.sprite.material.opacity=Math.max(.30,a);
+  };
+  return vis;
 };
 
 KF.animateAlly=function(a,dt,t){

@@ -210,6 +210,9 @@ async function main(){
           return n;})(),
         postDmg:KF.post.params.damage,
         aimBlock:(KF.debugAimCorridor?KF.debugAimCorridor():[]).length,
+        /* a squadmate at 2-3 m is an opaque slab over a third of the screen */
+        allyPlate:(KF.debugAllyFade?KF.debugAllyFade():[]).filter(function(a){
+          return a.d<3.0&&a.a>.35;}).length,
         occBlock:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
           return o.d<1.15&&o.dot>.45&&o.a>.35;}).length,
         /* a cover prop pressed against the camera from the side still covers
@@ -283,6 +286,9 @@ async function main(){
   /* a squadmate parked on the aim line hides the zed under the crosshair */
   const alliesBlock=telemetry.filter(t=>t.mode==='playing'&&t.aimBlock>0).length;
   if(alliesBlock>=3)findings.push('队友挡准星 '+alliesBlock+' 次采样');
+  /* an opaque squadmate against the lens hides zeds on that flank */
+  const allyVeil=telemetry.filter(t=>t.mode==='playing'&&t.allyPlate>0).length;
+  if(allyVeil>=2)findings.push('近镜队友不透明糊屏 '+allyVeil+' 次采样');
   /* a container / barrel pressed against the camera must fade, otherwise its
      texture replaces the whole battlefield */
   const propBlock=telemetry.filter(t=>t.mode==='playing'&&t.occBlock>0).length;

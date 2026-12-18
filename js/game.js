@@ -226,6 +226,10 @@ window.KF.debugAimCorridor=()=>{
   }
   return out;
 };
+/* read-only probe for the near-camera squadmate fade */
+window.KF.debugAllyFade=()=>S.allies.map(a=>({
+  name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
+  a:+(a.vis.mats[0].opacity||0).toFixed(3),visible:a.root.visible}));
 window.KF.debugView=()=>{
   const v=curV();
   return {fov:+camera.fov.toFixed(2),near:camera.near,
@@ -1412,7 +1416,16 @@ function keepAllyOutOfCamera(a){
     }
   }
   clearAimCorridor(a);
-  a.root.visible=Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z)>1.05;
+  /* At the 1.95 m radial gap a mate's torso and held rifle still cover up to a
+     third of the screen and hide zeds on that flank. Fade the near-camera body
+     smoothly back in by 4.0 m (normal formation is 4.5-6 m), leaving the
+     gap, formation, AI, combat and near-plane visibility guard untouched.
+     Cubic ease-in: dozens of overlapping translucent body panels stack, so a
+     mate within arm's reach has to be nearly invisible to really clear the view. */
+  const nd=Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z);
+  const k=U.clamp((nd-2.0)/2.0,0,1);
+  a.vis.setAlpha(k*k*k);
+  a.root.visible=nd>1.05;
   a.root.position.copy(a.pos);
 }
 function updateAllies(dt){
