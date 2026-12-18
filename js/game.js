@@ -230,6 +230,19 @@ window.KF.debugAimCorridor=()=>{
 window.KF.debugAllyFade=()=>S.allies.map(a=>({
   name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
   a:+(a.vis.mats[0].opacity||0).toFixed(3),visible:a.root.visible}));
+/* read-only probe: distance / opacity of the long hand-held blades */
+window.KF.debugBladeFade=()=>{
+  const out=[];
+  for(const e of S.zeds){
+    if(!e.vis.bladeMeshes)continue;
+    for(const o of e.vis.bladeMeshes){
+      o.getWorldPosition(_bladeP);
+      out.push({type:e.type,d:+_bladeP.distanceTo(camera.position).toFixed(3),
+        a:+(o.material.opacity||0).toFixed(3)});
+    }
+  }
+  return out;
+};
 window.KF.debugView=()=>{
   const v=curV();
   return {fov:+camera.fov.toFixed(2),near:camera.near,
@@ -610,7 +623,30 @@ function separateFromPlayer(e){
    are BOTH close and in front of the camera, reusing the per-instance setAlpha()
    that stealth/death fades already use. Gap, hit boxes, damage and AI are
    untouched, so close-range combat plays exactly the same. */
-const _fadeDir=new T.Vector3();
+const _fadeDir=new T.Vector3(),_bladeP=new T.Vector3();
+/* A slasher / scrake / gorefast standing 2-3 m out still holds a ~1.2 m steel
+   blade almost against the lens. cameraFade() measures distance from the ROOT,
+   so those blades stay bright and lay a white/orange plank across the aim area
+   (see the round-17 deterministic probe). Fade just the blade MATERIALS by
+   their own distance to the eye, multiplied by the body's current alpha.
+   Purely render-side: geometry, scale, hit boxes, damage and AI unchanged. */
+function bladeFade(e,alpha){
+  const list=e.vis.bladeMeshes;
+  if(!list||!list.length)return;
+  const k=U.clamp(alpha,0,1);
+  for(const o of list){
+    const m=o.material;
+    if(o.userData.bladeBase===undefined){
+      o.userData.bladeBase=m.opacity===undefined?1:m.opacity;
+      o.userData.bladeWasTransparent=!!m.transparent;
+    }
+    o.getWorldPosition(_bladeP);
+    const dd=_bladeP.distanceTo(camera.position);
+    const b=U.clamp((dd-1.25)/1.45,0,1);
+    m.opacity=o.userData.bladeBase*b*b*k;
+    m.transparent=o.userData.bladeWasTransparent||m.opacity<.999;
+  }
+}
 function zedBaseAlpha(e){
   if(!e.def.stealth)return 1;
   return U.clamp((e.bossCloaked?.10:(e.stealthAlpha===undefined?.42:e.stealthAlpha))
@@ -643,16 +679,20 @@ function cameraFade(e){
        screen for 3.2s as a red plate. Keep the same distance fade for corpses
        and multiply it by the existing death fade (animateZed owns alpha from
        deadT 1.7s). At normal range nothing changes: death fade still owns it. */
-    if(a>=.999){e.fadeA=undefined;return;}
+    if(a>=.999){e.fadeA=undefined;bladeFade(e,1);return;}
     e.fadeA=a;
     const death=e.deadT>1.7?U.clamp(1-(e.deadT-1.7)/1.3,0,1):1;
-    e.vis.setAlpha(zedBaseAlpha(e)*death*a);
+    const alpha=zedBaseAlpha(e)*death*a;
+    e.vis.setAlpha(alpha);
     e.vis.shadow.material.opacity=.42*death*a;
+    bladeFade(e,alpha);
     return;
   }
-  if(a>=.999&&e.fadeA===undefined)return;
+  if(a>=.999&&e.fadeA===undefined){bladeFade(e,1);return;}
   e.fadeA=a>=.999?undefined:a;
-  e.vis.setAlpha(zedBaseAlpha(e)*a);
+  const alpha=zedBaseAlpha(e)*a;
+  e.vis.setAlpha(alpha);
+  bladeFade(e,alpha);
 }
 const _pbDir=new T.Vector3(),_pbTo=new T.Vector3(),_pbP=new T.Vector3();
 function pointBlankZed(){

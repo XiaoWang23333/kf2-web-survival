@@ -229,6 +229,10 @@ async function main(){
         /* detached limbs are ~1m long: one at arm's length paints a full-height
            opaque slab over the battlefield, just like an oversized chip */
         limbAng:KF.dest.debug().limbAng,nearLimbs:KF.dest.debug().nearLimbs,
+        /* a slasher's metre-long steel blade reaches the lens while its body
+           is still 2-3 m out: bright plank over the aim area unless faded */
+        bladePlate:(KF.debugBladeFade?KF.debugBladeFade():[]).filter(function(b){
+          return b.d<2.2&&b.a>.45;}).length,
         fpsSamples:f?f.samples.slice(-4):[]};})())`);
     telemetry.push(Object.assign({t:sec+3},s));
     if(s.fpsSamples&&s.fpsSamples.length)fps.push(...s.fpsSamples);
@@ -311,6 +315,9 @@ async function main(){
   if(chipPlate>=2)findings.push('近镜碎屑贴镜头大块 '+chipPlate+' 次采样');
   const limbPlate=telemetry.filter(t=>t.mode==='playing'&&t.limbAng>.85).length;
   if(limbPlate>=1)findings.push('近镜脱落肢体贴镜头大板 '+limbPlate+' 次采样');
+  /* metre-long blades held by a zed 2-3 m out still cross the lens */
+  const bladePlate=telemetry.filter(t=>t.mode==='playing'&&t.bladePlate>0).length;
+  if(bladePlate>=2)findings.push('近镜 Zed 长刀糊屏 '+bladePlate+' 次采样');
   const report={url:URL,seconds:SECONDS,elapsed:elapsed,frames:frame,
     started:started,errors:errors,fps:{samples:fps.length,avg:avg(fps),min:Math.min(...fps,999),low:lowFps},
     peaks:{zeds:maxZeds,chunks:maxChunks,limbs:maxLimbs},

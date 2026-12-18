@@ -268,6 +268,10 @@ KF.ZTYPES={
 /* ---------- build a zed's visuals ---------- */
 KF.buildZed=function(key){
   const d=KF.ZTYPES[key];
+  /* Long hand-held weapons that can reach the lens while the body is still
+     2-3 m away. cameraFade() fades just these materials by their OWN distance
+     to the eye (render only: the meshes stay full size and remain hit boxes). */
+  const bladeMeshes=[];
   let vis;
   if(d.crawl){
     vis=crawlerBody({skin:d.skin,shirt:d.shirt});
@@ -309,6 +313,7 @@ KF.buildZed=function(key){
     const saw=new T.Group();saw.position.set(0,-.62,.10);vis.pivots.forearms[1].add(saw);
     const bodySaw=new T.Mesh(bg(.26,.30,.80),steel(0x8c3a24));saw.add(bodySaw);vis.mats.push(bodySaw.material);
     const blade=new T.Mesh(bg(.12,.12,1.15),steel(0x9aa0a2));blade.position.z=.72;saw.add(blade);vis.mats.push(blade.material);
+    bladeMeshes.push(blade);
     for(let i=0;i<7;i++){
       const tooth=new T.Mesh(bg(.15,.05,.06),steel(0xc8cdd0));tooth.position.set(0,.07,.25+i*.16);saw.add(tooth);
     }
@@ -332,6 +337,7 @@ KF.buildZed=function(key){
       hunch:key==='gorefast'?.30:(key==='stalker'?.38:.14),hair:key!=='husk'});
   }
 
+  vis.bladeMeshes=bladeMeshes;
   /* per-type extras */
   if(d.dualBlade){
     /* Blades run across the screen plane instead of down the view axis: a z-aligned
@@ -342,13 +348,14 @@ KF.buildZed=function(key){
       const blade=new T.Mesh(bg(.075,1.15,.085),steel(0xc9ced2));
       blade.position.set(s*.40,-.18,.18);blade.rotation.set(-.12,0,rot);
       blade.userData.part='body';f.add(blade);vis.hits.push(blade);vis.mats.push(blade.material);
+      bladeMeshes.push(blade);
       const edge=new T.Mesh(bg(.022,1.10,.10),glowMat(0xff5a28,.9));
       edge.position.set(s*.40,-.18,.245);edge.rotation.set(-.12,0,rot);
-      f.add(edge);vis.mats.push(edge.material);
+      f.add(edge);vis.mats.push(edge.material);bladeMeshes.push(edge);
       /* pointed tip at the outward end */
       const tip=new T.Mesh(cg(.001,.075,.22,4),steel(0xd8dde0));
       tip.position.set(s*.96,.22,.18);tip.rotation.set(0,0,rot);
-      f.add(tip);vis.mats.push(tip.material);
+      f.add(tip);vis.mats.push(tip.material);bladeMeshes.push(tip);
       const guard=new T.Mesh(bg(.22,.10,.14),steel(0x4b5158));
       guard.position.set(0,-.48,.18);f.add(guard);vis.mats.push(guard.material);
     });
@@ -413,8 +420,10 @@ KF.buildZed=function(key){
   if(d.blade){
     const blade=new T.Mesh(bg(.055,.06,.92),steel(0xb9bec2));
     blade.position.set(0,-.52,.44);blade.rotation.x=-.4;vis.pivots.forearms[1].add(blade);vis.mats.push(blade.material);
+    bladeMeshes.push(blade);
     const edge=new T.Mesh(bg(.018,.065,.92),glowMat(0xff3a20,.65));
     edge.position.set(0,-.52,.44);edge.rotation.x=-.4;vis.pivots.forearms[1].add(edge);vis.mats.push(edge.material);
+    bladeMeshes.push(edge);
   }
   if(d.ranged&&!d.boss){
     /* husk flamethrower backpack */
