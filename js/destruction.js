@@ -34,10 +34,18 @@ function colorOf(color){
    subtends 10-18deg and paints an opaque plate over the crosshair and the zed
    behind it. Shrink chips smoothly as they approach the camera; physics, pool
    counts and instance count are untouched, so gore feedback at normal range is
-   exactly the same. */
+   exactly the same.
+   A single burst sheds 10-20 chips at 1.5-3.5m: none is a "plate" on its own,
+   but a dozen ~3-5deg opaque cubes together cover a third of the screen for
+   the rest of their 2-4s lifetime (round-20 probe). Cap each chip's ANGULAR
+   size at .035rad (~2deg) as well, so near-field gore stays legible as small
+   debris instead of a wall of cubes. Beyond ~4.4m the natural size is already
+   under the cap, so distant destruction, colours, physics and recycling are
+   completely unchanged. */
 function chipScale(c,cam){
   if(!cam)return c.size;
-  return c.size*U.clamp((c.pos.distanceTo(cam.position)-.40)/1.10,0,1);
+  const d=c.pos.distanceTo(cam.position);
+  return Math.min(c.size*U.clamp((d-.40)/1.10,0,1),.035*d);
 }
 /* A severed arm is ~1m long: drifting within arm's reach of the eye it paints
    an opaque full-height slab over the crosshair. Scale limbs down smoothly as
@@ -288,13 +296,16 @@ D.reset=function(){
 D.debug=function(){
   const per={};const cam=KF.post&&KF.post.camera;
   const _bs=new T.Vector3();
-  let chipAng=0,nearChips=0,limbAng=0,nearLimbs=0;
+  let chipAng=0,nearChips=0,chipVeil=0,limbAng=0,nearLimbs=0;
   for(const c of chunks){
     const k=c.grounded?'ground':'air';per[k]=(per[k]||0)+1;
     if(cam){
-      const a=chipScale(c,cam)/Math.max(.001,c.pos.distanceTo(cam.position));
+      const d=Math.max(.001,c.pos.distanceTo(cam.position));
+      const a=chipScale(c,cam)/d;
       chipAng=Math.max(chipAng,a);
       if(a>.10)nearChips++;
+      /* count the near-field cubes whose combined area hides the battlefield */
+      if(d<4.5&&a>.045)chipVeil++;
     }
   }
   if(cam)for(const l of limbs){
@@ -306,7 +317,7 @@ D.debug=function(){
   }
   return {chunks:chunks.length,limbs:limbs.length,pool:D.stats.recycled,
     instances:inst?inst.count:0,materials:1,
-    chipAng:+chipAng.toFixed(3),nearChips:nearChips,
+    chipAng:+chipAng.toFixed(3),nearChips:nearChips,chipVeil:chipVeil,
     limbAng:+limbAng.toFixed(3),nearLimbs:nearLimbs,
     physics:per,stats:Object.assign({},D.stats),
     limbList:limbs.map(l=>({y:+l.obj.position.y.toFixed(2),grounded:l.grounded,life:+l.life.toFixed(2)}))};

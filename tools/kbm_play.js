@@ -240,6 +240,8 @@ async function main(){
         viewKick:v.viewKick,shake:v.shake,
         /* angular size of the largest voxel chip on screen (rendered scale / eye distance) */
         chipAng:KF.dest.debug().chipAng,nearChips:KF.dest.debug().nearChips,
+        /* how many near-field cubes together paint a wall over the view */
+        chipVeil:KF.dest.debug().chipVeil,
         /* detached limbs are ~1m long: one at arm's length paints a full-height
            opaque slab over the battlefield, just like an oversized chip */
         limbAng:KF.dest.debug().limbAng,nearLimbs:KF.dest.debug().nearLimbs,
@@ -331,9 +333,14 @@ async function main(){
   const kicked=telemetry.filter(t=>t.viewKick>1||t.shake>1.2).length;
   if(kicked>=2)findings.push('连续受击镜头冲击叠加 '+kicked+' 次采样');
   /* a voxel chip that drifts close to the eye becomes a big opaque plate that
-     hides the zed under the crosshair; the near-camera shrink must keep it small */
-  const chipPlate=telemetry.filter(t=>t.mode==='playing'&&t.chipAng>.14).length;
+     hides the zed under the crosshair; the angular cap must keep every chip
+     small, not only the <1.5m ones the old near-camera shrink handled */
+  const chipPlate=telemetry.filter(t=>t.mode==='playing'&&t.chipAng>.07).length;
   if(chipPlate>=2)findings.push('近镜碎屑贴镜头大块 '+chipPlate+' 次采样');
+  /* a burst sheds a dozen cubes at 1.5-3.5m: individually small, together a
+     wall over a third of the screen for the rest of their 2-4s lifetime */
+  const chipVeil=telemetry.filter(t=>t.mode==='playing'&&t.chipVeil>=3).length;
+  if(chipVeil>=2)findings.push('近镜碎屑群挡视野 '+chipVeil+' 次采样');
   const limbPlate=telemetry.filter(t=>t.mode==='playing'&&t.limbAng>.85).length;
   if(limbPlate>=1)findings.push('近镜脱落肢体贴镜头大板 '+limbPlate+' 次采样');
   /* metre-long blades held by a zed 2-3 m out still cross the lens */
