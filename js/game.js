@@ -33,7 +33,7 @@ const S={
   /* zed-time squad abilities: scan marks, bulwark shield, periodic triage */
   ztAb:{active:false,shield:0,ripple:0,healT:0,rings:[],marks:new Map(),dome:null},
   bannerTimer:0,
-  damageFlash:0, healFlash:0, hitmarkerT:0, hitmarkerHead:false,
+  damageFlash:0, hurtChain:0, healFlash:0, hitmarkerT:0, hitmarkerHead:false,
   recoil:0, recoilPitch:0, kick:0, bob:0, swayX:0, swayY:0, shake:0,
   ads:false, firing:false,
   dmgMul:1, speedMul:1, medCdMul:1,
@@ -334,6 +334,7 @@ window.KF.debug=()=>({mode:S.mode,wave:S.wave,queue:S.queue.length,zeds:S.zeds.l
   yaw:player.yaw,pitch:player.pitch,locked:document.pointerLockElement===canvas,
   pointerX:S.pointerX,hadLock:S.hadLock,lockFailed:S.lockFailed,
   firing:S.mouse.down,ads:S.mouse.right,wpn:curW().id,reloading:S.reloading,
+  damageFlash:+S.damageFlash.toFixed(3),hurtChain:+S.hurtChain.toFixed(2),
   keys:Object.keys(S.keys).filter(k=>S.keys[k])});
 
 /* muzzle light */
@@ -1039,9 +1040,17 @@ function hurtPlayer(amount,from){
   player.armor-=absorbed;player.hp-=amount-absorbed;
   /* Damage veil must not stack: chain melee hits used to pin it at 1.4 and
      wash the whole screen red, hiding the zed that is actually hitting you.
-     One hit sets a readable level, repeat hits only refresh it, and it clears
-     quickly once the hits stop. Directional indicator / damage / armour unchanged. */
-  S.damageFlash=.62;S.shake=Math.min(.85,S.shake+.22);A.hurt();
+     One hit sets a readable level, repeat hits only refresh it.
+     Refreshing that same level on every hit is still too much: while swarmed,
+     #flashDmg sits near .42 alpha for seconds and the directional wedge near
+     .85, so the whole view stays red exactly while you must aim and escape.
+     Fatigue by recent hit density instead: first hit keeps the full cue, a
+     chain quickly settles to a short tint, and ~.6s without hits restores it.
+     Damage / armour / camera punch / attack timing unchanged. */
+  const chain=S.hurtChain;
+  S.hurtChain=Math.min(3,chain+1);
+  S.damageFlash=.62/(1+chain*.65);
+  S.shake=Math.min(.85,S.shake+.22);A.hurt();
   /* 受击镜头冲击：短促的偏航/俯仰与回弹，让伤害有"被打歪"的体感。
      被一群 Zed 连击时不能把冲击累加：viewKick 曾冲到 1.5，41Hz 的镜头
      抖动、FOV 脉冲与后处理径向模糊叠在红晕上，准星根本稳不住。单次受击
@@ -1055,7 +1064,7 @@ function hurtPlayer(amount,from){
   const dx=from?from.x-player.pos.x:fx,dz=from?from.z-player.pos.z:fz;
   const fdot=dx*fx+dz*fz,rdot=dx*rx+dz*rz;
   S.dirSide=Math.abs(rdot)>Math.abs(fdot)?(rdot>0?'dr':'dl'):(fdot>0?'df':'db');
-  S.dirT=1;
+  S.dirT=chain>0?Math.min(S.dirT,.45):1;
   if(player.hp<=0){player.hp=0;endGame(false);}
 }
 /* melee reach is a horizontal distance: player.pos.y is eye height, so a
@@ -1955,7 +1964,7 @@ function startGame(){
   S.zeds=[];S.projectiles=[];S.grenades=[];rebuildHits();
   S.wave=0;S.queue=[];S.waveActive=false;S.dosh=120;S.kills=0;S.headshots=0;S.totalDosh=0;
   S.squadKills=0;S.reviveT=0;S.reviveTarget=null;
-  S.ztCharge=0;S.ztActive=0;S.ztCooldown=0;S.damageFlash=0;S.healFlash=0;
+  S.ztCharge=0;S.ztActive=0;S.ztCooldown=0;S.damageFlash=0;S.hurtChain=0;S.healFlash=0;
   S.dmgMul=1;S.speedMul=1;S.medCdMul=1;S.grenadesLeft=3;S.medCd=0;S.recoil=0;S.recoilPitch=0;S.kick=0;
   S.wpn=makeWeapons();
   S.cur=0;S.view.forEach((v,i)=>v.group.visible=i===0);
@@ -2069,6 +2078,7 @@ function updatePlayer(dt,rt){
   if(S.reloading&&S.t>=S.reloadEnd)finishReload();
   if(S.hitmarkerT>0)S.hitmarkerT-=rt;
   S.damageFlash=Math.max(0,S.damageFlash-rt*2.5);
+  S.hurtChain=Math.max(0,S.hurtChain-rt*1.6);
   S.healFlash=Math.max(0,S.healFlash-rt*2.2);
   if(S.flashT>0){S.flashT-=rt;}else{
     const v=curV();v.flashCore.material.opacity=0;v.flashStar.material.opacity=0;

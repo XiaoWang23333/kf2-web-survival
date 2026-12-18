@@ -234,6 +234,9 @@ async function main(){
         occSide:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
           return o.d<.85&&o.dot<=.45&&o.a>.45;}).length,
         flashOp:parseFloat(document.getElementById('flashDmg').style.opacity)||0,
+        /* chained melee hits used to pin the red veil at a readable-but-blocking
+           level for seconds; track how dense the recent hurt cadence is */
+        hurtChain:KF.debug().hurtChain,dmgFlash:KF.debug().damageFlash,
         /* fraction of the central viewing band actually covered by the viewmodel */
         viewAim:KF.debugViewAim?KF.debugViewAim():0,
         /* chain melee hits must refresh the camera punch instead of stacking it */
@@ -290,6 +293,11 @@ async function main(){
      review beats the player spent behind a near-opaque red screen */
   const drowned=telemetry.filter(t=>t.postDmg>.45||t.flashOp>.7).length;
   if(drowned>=1)findings.push('受伤红晕糊屏 '+drowned+' 次采样');
+  /* a sustained mid-strength veil is worse than one bright flash: several
+     review beats behind >.22 alpha means the player could not see the zeds
+     that were hitting them, even though the old "drowned" guard stayed quiet */
+  const veil=telemetry.filter(t=>t.mode==='playing'&&(t.flashOp>.22||t.dmgFlash>.34)).length;
+  if(veil>=3)findings.push('连续受击红晕持续糊屏 '+veil+' 次采样');
   /* a zed at the contact gap is an opaque wall over the crosshair unless the
      near-camera fade is active; repeated sightings mean the view is blocked */
   const blocked=telemetry.filter(t=>t.faceNear>0&&!t.faceFade).length;
