@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>KILLING FLOOR 2 · WEB EDITION — 演示片</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#08090c;color:#e9ecec;font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;
+       min-height:100vh;display:flex;flex-direction:column;align-items:center;
+       background:radial-gradient(1200px 600px at 50% -10%,#241316 0%,#08090c 70%)}
+  .wrap{width:min(1120px,94vw);padding:34px 0 60px}
+  header{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+  h1{font:700 clamp(26px,4.2vw,46px)/1.05 Impact,"Arial Narrow",sans-serif;letter-spacing:.045em}
+  h1 span{color:#e83e30}
+  .tag{font-size:12px;letter-spacing:.32em;color:#9aa1a6;text-transform:uppercase}
+  .frame{position:relative;background:#000;border:1px solid #332a2a;
+         box-shadow:0 24px 90px rgba(0,0,0,.75),0 0 0 1px rgba(232,62,48,.12)}
+  .frame:before{content:"";position:absolute;inset:0;pointer-events:none;
+         background:linear-gradient(180deg,rgba(255,255,255,.035),transparent 22%)}
+  video{display:block;width:100%;height:auto;aspect-ratio:16/9;background:#000}
+  .bar{height:3px;background:linear-gradient(90deg,#e83e30,#f0b05c 60%,#e83e30)}
+  .actions{display:flex;gap:12px;flex-wrap:wrap;margin:22px 0 30px}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:13px 26px;
+       border:1px solid #4a3737;border-radius:3px;color:#e9ecec;text-decoration:none;
+       font-size:15px;letter-spacing:.04em;background:#151417;transition:.18s}
+  .btn:hover{border-color:#e83e30;background:#201618;transform:translateY(-1px)}
+  .btn.primary{background:#c93427;border-color:#e83e30;font-weight:700}
+  .btn.primary:hover{background:#e34333}
+  .facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1px;
+         background:#26282c;border:1px solid #26282c;margin-bottom:26px}
+  .fact{background:#101216;padding:18px 20px}
+  .fact b{display:block;font:700 25px/1.1 Impact,"Arial Narrow",sans-serif;color:#f0b05c;letter-spacing:.04em}
+  .fact span{display:block;margin-top:7px;font-size:13px;color:#aeb4b8;line-height:1.55}
+  .controls{font-size:13px;line-height:1.9;color:#98a0a5;border-top:1px solid #242629;padding-top:18px}
+  .controls kbd{display:inline-block;min-width:24px;text-align:center;padding:1px 7px;margin:0 2px;
+       border:1px solid #41454a;border-bottom-width:2px;border-radius:3px;background:#1a1d21;color:#e2e6e8;font:12px Consolas,monospace}
+  footer{margin-top:26px;font-size:12px;letter-spacing:.16em;color:#5d646a;text-align:center}
+  @media(max-width:640px){.wrap{padding:20px 0 40px}.actions .btn{flex:1;min-width:140px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>KILLING FLOOR <span>2</span> · WEB EDITION</h1>
+    <div class="tag">Demo Reel / 64s / 2026</div>
+  </header>
+
+  <div class="frame">
+    <video id="reel" controls playsinline preload="metadata" poster="poster.png">
+      <source src="demo-reel.mp4" type="video/mp4">
+      你的浏览器不支持 HTML5 视频，请直接打开 demo-reel.mp4。
+    </video>
+    <div class="bar"></div>
+  </div>
+
+  <div class="actions">
+    <a class="btn primary" href="#" id="play">▶ 播放演示片</a>
+    <a class="btn" href="index.html">开始游戏 / PLAY</a>
+    <a class="btn" href="demo-reel.mp4" download>下载视频</a>
+  </div>
+
+  <div class="facts">
+    <div class="fact"><b>10 WAVES</b><span>十波围攻，波间商人补给，第 8 波 HANS VOLTER 拦路</span></div>
+    <div class="fact"><b>16 ZEDS</b><span>16 类敌人，各有护甲、狂暴、毒爆、闪避与 Boss 机制</span></div>
+    <div class="fact"><b>10 GUNS</b><span>10 把武器：突击步枪、霰弹、RPG、火焰喷射器与近战</span></div>
+    <div class="fact"><b>3 ALLIES</b><span>3 名职业化 AI 队友，ZED-TIME 下各有一种特殊能力</span></div>
+  </div>
+
+  <div class="controls">
+    <b style="color:#dfe3e5">操作：</b>
+    <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 ·
+    鼠标左键射击 / 右键机瞄 ·
+    <kbd>1</kbd>–<kbd>0</kbd> 或滚轮切枪 ·
+    <kbd>R</kbd> 换弹 · <kbd>Q</kbd> 治疗 · <kbd>V</kbd> 肩射 ·
+    <kbd>Shift</kbd> 冲刺 · <kbd>F</kbd> ZED-TIME<br>
+    浏览器直接打开，无需安装；手机竖屏会自动旋转成横版并提供触屏操作。
+  </div>
+
+  <footer>BROWSER SURVIVAL DEMO · 视频为实机画面剪辑，含戏剧化演出</footer>
+</div>
+<script>
+  document.getElementById('play').addEventListener('click',function(e){
+    e.preventDefault();var v=document.getElementById('reel');
+    v.play();v.scrollIntoView({behavior:'smooth',block:'center'});
+  });
+</script>
+</body>
+</html>
