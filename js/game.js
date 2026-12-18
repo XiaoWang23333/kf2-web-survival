@@ -1462,18 +1462,23 @@ function keepAllyOutOfCamera(a){
   clearAimCorridor(a);
   /* At the 1.95 m radial gap a mate's torso and held rifle still cover up to a
      third of the screen and hide zeds on that flank. Fade the near-camera body
-     smoothly back in by 4.6 m, leaving the gap, formation, AI, combat and
+     smoothly back in by 5.4 m, leaving the gap, formation, AI, combat and
      near-plane visibility guard untouched.
      Radial distance is the wrong ruler for screen coverage: the two flank slots
      (±3.0, -3.4) are 4.53 m away radially but only 3.4 m deep in view space,
      so they used to sit fully opaque over ~20% of each screen edge and hide
      zeds flanking the player. Fade on camera-forward depth instead; the medic
      and any mate well ahead of the eye stay solid. Cubic ease-in keeps dozens of
-     stacked translucent body panels from reading as one opaque slab. */
+     stacked translucent body panels from reading as one opaque slab.
+     Start the ramp at the radial gap itself: when the player backpedals the
+     flank slots drift to 4.0-4.6 m of depth, where the old 4.6 m ramp already
+     returned ~.58-.88 alpha — still a solid slab on each edge. Widening the
+     ramp to 5.4 m keeps those mates see-through while the medic at 5.6 m and
+     anything further stays fully opaque. */
   const nd=Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z);
   const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
   const depth=(a.pos.x-camera.position.x)*fx+(a.pos.z-camera.position.z)*fz;
-  const k=U.clamp((depth-2.2)/2.4,0,1);
+  const k=U.clamp((depth-ALLY_GAP)/3.45,0,1);
   a.vis.setAlpha(k*k*k);
   a.root.visible=nd>1.05;
   a.root.position.copy(a.pos);
