@@ -213,6 +213,10 @@ async function main(){
         /* a squadmate at 2-3 m is an opaque slab over a third of the screen */
         allyPlate:(KF.debugAllyFade?KF.debugAllyFade():[]).filter(function(a){
           return a.d<3.0&&a.a>.35;}).length,
+        /* flank slots are only ~3.4m deep in view space: a fully opaque mate
+           there paints a ~20% slab on each screen edge and hides flanking zeds */
+        allyEdge:(KF.debugAllyFade?KF.debugAllyFade():[]).filter(function(a){
+          return a.dep>0&&a.dep<4.6&&a.a>.45;}).length,
         occBlock:(KF.debugOccluders?KF.debugOccluders():[]).filter(function(o){
           return o.d<1.15&&o.dot>.45&&o.a>.35;}).length,
         /* a cover prop pressed against the camera from the side still covers
@@ -293,6 +297,9 @@ async function main(){
   /* an opaque squadmate against the lens hides zeds on that flank */
   const allyVeil=telemetry.filter(t=>t.mode==='playing'&&t.allyPlate>0).length;
   if(allyVeil>=2)findings.push('近镜队友不透明糊屏 '+allyVeil+' 次采样');
+  /* opaque flank mates in the near view cone hide the zeds on both edges */
+  const allyEdge=telemetry.filter(t=>t.mode==='playing'&&t.allyEdge>0).length;
+  if(allyEdge>=2)findings.push('侧翼队友不透明挡视野 '+allyEdge+' 次采样');
   /* a container / barrel pressed against the camera must fade, otherwise its
      texture replaces the whole battlefield */
   const propBlock=telemetry.filter(t=>t.mode==='playing'&&t.occBlock>0).length;

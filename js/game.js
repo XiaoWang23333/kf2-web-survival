@@ -227,9 +227,13 @@ window.KF.debugAimCorridor=()=>{
   return out;
 };
 /* read-only probe for the near-camera squadmate fade */
-window.KF.debugAllyFade=()=>S.allies.map(a=>({
-  name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
-  a:+(a.vis.mats[0].opacity||0).toFixed(3),visible:a.root.visible}));
+window.KF.debugAllyFade=()=>{
+  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  return S.allies.map(a=>({
+    name:a.name,d:+Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z).toFixed(3),
+    dep:+((a.pos.x-camera.position.x)*fx+(a.pos.z-camera.position.z)*fz).toFixed(3),
+    a:+(a.vis.mats[0].opacity||0).toFixed(3),visible:a.root.visible}));
+};
 /* read-only probe: distance / opacity of the long hand-held blades */
 window.KF.debugBladeFade=()=>{
   const out=[];
@@ -1458,12 +1462,18 @@ function keepAllyOutOfCamera(a){
   clearAimCorridor(a);
   /* At the 1.95 m radial gap a mate's torso and held rifle still cover up to a
      third of the screen and hide zeds on that flank. Fade the near-camera body
-     smoothly back in by 4.0 m (normal formation is 4.5-6 m), leaving the
-     gap, formation, AI, combat and near-plane visibility guard untouched.
-     Cubic ease-in: dozens of overlapping translucent body panels stack, so a
-     mate within arm's reach has to be nearly invisible to really clear the view. */
+     smoothly back in by 4.6 m, leaving the gap, formation, AI, combat and
+     near-plane visibility guard untouched.
+     Radial distance is the wrong ruler for screen coverage: the two flank slots
+     (±3.0, -3.4) are 4.53 m away radially but only 3.4 m deep in view space,
+     so they used to sit fully opaque over ~20% of each screen edge and hide
+     zeds flanking the player. Fade on camera-forward depth instead; the medic
+     and any mate well ahead of the eye stay solid. Cubic ease-in keeps dozens of
+     stacked translucent body panels from reading as one opaque slab. */
   const nd=Math.hypot(a.pos.x-player.pos.x,a.pos.z-player.pos.z);
-  const k=U.clamp((nd-2.0)/2.0,0,1);
+  const fx=-Math.sin(player.yaw),fz=-Math.cos(player.yaw);
+  const depth=(a.pos.x-camera.position.x)*fx+(a.pos.z-camera.position.z)*fz;
+  const k=U.clamp((depth-2.2)/2.4,0,1);
   a.vis.setAlpha(k*k*k);
   a.root.visible=nd>1.05;
   a.root.position.copy(a.pos);
